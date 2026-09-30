@@ -107,7 +107,10 @@ aleatorios para aprender los finales y el órdago.
    con test de no-fuga (>50.000 comprobaciones; detecta fugas provocadas).
 2. ✅ Señas tradicionales en la mesa (`Config::senas`, acciones 99..110, visibilidad por asiento)
    y en la observación (bloque de 44 + tokens), con test de visibilidad y de no-fuga.
-3. Baseline B1 con `equity_seat.csv` y evaluación duplicada contra B0.
+3. ✅ Rival de referencia B1 (tablas Monte Carlo por clase de mano × posición × seña del
+   compañero) y evaluación duplicada en Rust y Python. B1 gana al aleatorio el 93,7 % ± 0,5;
+   B1 con señas gana a B1 sin señas el 53,1 % ± 0,4. Test anti-trampas del bot (detecta una
+   trampa provocada).
 4. Filtro de abstracción de apuestas sobre la máscara de 99 acciones.
 5. Variante "mus a 2 reducido" como juego de OpenSpiel para la fase F2.
 6. (Mejora menor) añadir a la observación las cartas que yo mismo he tirado en la mano.

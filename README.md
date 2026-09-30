@@ -21,8 +21,22 @@ chivato/entrenador y por último compañero de una persona.
 | `engine/src/obs.rs` observación por jugador ("los ojos") | ✅ 234 floats + historial en tokens |
 | Test de no-fuga de información oculta | ✅ >50.000 comprobaciones; 3/3 fugas provocadas detectadas |
 | Señas tradicionales (11) con intercepción rival | ✅ |
-| Baseline heurístico B1, evaluación duplicada | ⏭️ |
-| Abstracción de apuestas para RL | ⏭️ |
+| Rival de referencia B1 (`engine/src/bots.rs`) | ✅ gana al aleatorio el 93,7 %; no hace trampas (test) |
+| Evaluación duplicada en Rust y en Python | ✅ mismas cartas por silla, equipos cambiados, IC 95 % |
+| Abstracción de apuestas para RL | ⏭️ siguiente |
+| Red neuronal y primer entrenamiento | ⏭️ |
+
+### Resultados de referencia (evaluación duplicada, con señas, p_pillar = 0,2)
+
+| A | B | A gana | Tantos/mano |
+|---|---|---|---|
+| heurístico | aleatorio | 93,7 % ± 0,5 | +4,76 |
+| heurístico sin señas | aleatorio | 93,2 % ± 0,5 | +4,68 |
+| heurístico | heurístico | 50,1 % ± 0,3 | +0,01 |
+| heurístico | heurístico sin señas | **53,1 % ± 0,4** | +0,23 |
+
+La última fila mide el valor de las señas para B1. El listón para la red: ganar a
+`heuristico` con claridad en duplicado (p. ej. > 55 % con IC que no toque el 50 %).
 
 Throughput medido (política aleatoria sesgada): **~1.000.000 manos/s (~13 M decisiones/s)** con
 el binario Rust en 2 núcleos; ~540.000 manos/s en un solo hilo con `bench_random` desde Python;
@@ -38,9 +52,12 @@ mus-ai/
     src/hands.rs          claves de grande/chica/pares/juego/punto, ganador, 330 clases de mano
     src/state.rs          reglas completas, acciones (99 ids), máscara legal u128, azar forzado
     src/obs.rs            observación por jugador + test de no-fuga
+    src/bots.rs           B0 aleatorio y B1 heurístico (tablas por clase, posición y seña del compañero)
+    src/eval.rs           evaluación duplicada multihilo
     src/lib.rs            bindings Python
     src/bin/bench.rs      benchmark multihilo
   musai/tables/           tablas combinatorias (mus_tables.py)
+  musai/eval/             evaluación duplicada para jugadores en Python (la red)
   tests/                  test diferencial contra musarena
   docs/arquitectura.md    propuesta técnica completa
 ```
@@ -89,7 +106,22 @@ o["flat"]        # me.OBS_DIM (234) floats en [0, 1]; bloques en me.OBS_LAYOUT
 o["tokens"]      # me.MAX_TOKENS (64) × me.TOKEN_DIM (35): historial que ha visto en la mano
 o["n_tokens"]    # tokens reales (el resto es relleno)
 o["hand_class"]  # 0..329, para una capa de embedding
+
+me.bot_action(s, "heuristico", seed=0)      # qué haría el bot en este estado (me.BOT_NAMES)
+me.duplicate_match("heuristico", "aleatorio", n_parejas=5000, seed=0)
+#   -> {'win_rate': 0.937, 'ci95': 0.005, 'partidas': 10000, 'tantos_por_mano': 4.76, ...}
+
+# Para jugadores en Python (p. ej. la red): fábricas seed -> policy(state) -> acción
+from musai.eval.duplicate import duplicate_match, rust_bot
+duplicate_match(mi_red, rust_bot("heuristico"), n_parejas=2000)
 ```
+
+### Evaluación duplicada
+
+Cada pareja de partidas usa la misma semilla: el reparto de la mano *k* depende solo de
+(semilla, *k*), así que cada silla recibe las mismas cartas aunque se juegue distinto
+(test `duplicado_reparte_igual`). Se juega dos veces cambiando a los equipos de sitio, con la
+mano fija en el asiento 0 y sin mano corrida. El IC del 95 % se calcula por parejas.
 
 ### Observación
 

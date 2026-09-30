@@ -314,6 +314,9 @@ pub struct MusState {
     pub senas: bool,
     pub p_pillar: f32,
     senas_hechas: u8,
+    /// Semilla de la partida: el reparto de la mano k depende solo de (semilla, k), así dos
+    /// partidas con la misma semilla reciben las mismas cartas mano a mano (evaluación duplicada).
+    seed: u64,
     rng: Rng,
     deck: Deck,
     pub mano: u8,
@@ -395,6 +398,7 @@ impl MusState {
             senas: cfg.senas,
             p_pillar: cfg.p_pillar,
             senas_hechas: 0,
+            seed,
             rng,
             deck,
             mano,
@@ -643,7 +647,8 @@ impl MusState {
             let rest: Vec<Card> = (0..N_CARDS as u8).filter(|&c| !used[c as usize]).collect();
             self.deck = Deck::from_cards(&rest, &mut self.rng);
         } else {
-            self.deck = Deck::fresh(&mut self.rng);
+            let mut deal_rng = Rng::new(self.seed ^ (self.numero_mano as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            self.deck = Deck::fresh(&mut deal_rng);
             for seat in self.orden().as_slice().to_owned() {
                 let mut h = [0; 4];
                 for c in h.iter_mut() {

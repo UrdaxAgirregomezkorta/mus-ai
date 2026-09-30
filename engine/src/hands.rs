@@ -208,6 +208,51 @@ pub fn hand_class(h: &Hand) -> u16 {
     class_table()[counts_key(&cnt)]
 }
 
+/// Clase a partir de los conteos por rango abstracto (A,4,5,6,7,S,C,R).
+pub fn class_of_counts(cnt: &[u8; 8]) -> u16 {
+    class_table()[counts_key(cnt)]
+}
+
+/// Una carta física representante de cada rango abstracto (el palo no importa en los lances).
+pub const REP_CARD: [Card; 8] = [0, 3, 4, 5, 6, 7, 8, 9];
+
+/// Conteos por rango de cada una de las 330 clases.
+pub fn class_counts() -> &'static Vec<[u8; 8]> {
+    static T: OnceLock<Vec<[u8; 8]>> = OnceLock::new();
+    T.get_or_init(|| {
+        let mut v = vec![[0u8; 8]; 330];
+        for a in 0..8 {
+            for b in a..8 {
+                for c in b..8 {
+                    for d in c..8 {
+                        let mut cnt = [0u8; 8];
+                        for r in [a, b, c, d] {
+                            cnt[r] += 1;
+                        }
+                        if cnt.iter().zip(RANK_COPIES.iter()).all(|(x, m)| x <= m) {
+                            v[class_of_counts(&cnt) as usize] = cnt;
+                        }
+                    }
+                }
+            }
+        }
+        v
+    })
+}
+
+/// Mano representante (cartas físicas, quizá repetidas) de unos conteos: vale para evaluar lances.
+pub fn rep_hand(cnt: &[u8; 8]) -> Hand {
+    let mut h = [0u8; 4];
+    let mut k = 0;
+    for r in 0..8 {
+        for _ in 0..cnt[r] {
+            h[k] = REP_CARD[r];
+            k += 1;
+        }
+    }
+    h
+}
+
 // ------------------------------------------------------------------ señas
 
 /// Señas tradicionales (vocabulario fijo). Solo se puede hacer una seña **verdadera**.

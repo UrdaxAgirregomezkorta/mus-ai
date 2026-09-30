@@ -1,6 +1,8 @@
 //! mus_engine: motor de Mus en Rust. Ver `state.rs` para la codificación de acciones.
 
+pub mod bots;
 pub mod cards;
+pub mod eval;
 pub mod hands;
 pub mod obs;
 pub mod rng;
@@ -13,6 +15,7 @@ mod py {
     use crate::cards::{card_name as rs_card_name, Hand};
     use crate::hands::hand_class;
     use crate::obs;
+    use crate::{bots, eval};
     use crate::hands::SENAS;
     use crate::state::{self, Action, Config, MusState, NUM_ACTIONS};
     use pyo3::exceptions::PyValueError;
@@ -213,8 +216,57 @@ mod py {
         })
     }
 
+    /// Acción que elegiría el bot `name` en el estado actual (para el jugador en turno).
+    #[pyfunction]
+    #[pyo3(signature = (state, name="heuristico", seed=0))]
+    fn bot_action(state: &PyMusState, name: &str, seed: u64) -> PyResult<u16> {
+        if state.inner.is_terminal() {
+            return Err(PyValueError::new_err("la partida ha terminado"));
+        }
+        let mut bot = bots::make_bot(name, seed).map_err(PyValueError::new_err)?;
+        Ok(bot.act(&state.inner))
+    }
+
+    /// Enfrentamiento duplicado entre dos bots. Devuelve un dict con el resultado desde A.
+    #[pyfunction]
+    #[pyo3(signature = (a, b, n_parejas=1000, seed=0, mejor_de=3, senas=true, p_pillar=0.2, hilos=0))]
+    #[allow(clippy::too_many_arguments)]
+    fn duplicate_match<'py>(
+        py: Python<'py>,
+        a: &str,
+        b: &str,
+        n_parejas: u64,
+        seed: u64,
+        mejor_de: u8,
+        senas: bool,
+        p_pillar: f32,
+        hilos: usize,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let cfg = Config { mejor_de, senas, p_pillar };
+        let t = Instant::now();
+        let r = py
+            .allow_threads(|| eval::duplicate_match(a, b, n_parejas, seed, cfg, hilos))
+            .map_err(PyValueError::new_err)?;
+        let d = PyDict::new(py);
+        d.set_item("a", a)?;
+        d.set_item("b", b)?;
+        d.set_item("win_rate", r.win_rate())?;
+        d.set_item("ci95", r.ci95())?;
+        d.set_item("parejas", r.parejas)?;
+        d.set_item("partidas", r.partidas)?;
+        d.set_item("victorias_a", r.victorias_a)?;
+        d.set_item("manos", r.manos)?;
+        d.set_item("tantos_por_mano", r.tantos_por_mano())?;
+        d.set_item("vacas", (r.vacas_a, r.vacas_b))?;
+        d.set_item("segundos", t.elapsed().as_secs_f64())?;
+        Ok(d)
+    }
+
     #[pymodule]
     fn mus_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add_function(wrap_pyfunction!(bot_action, m)?)?;
+        m.add_function(wrap_pyfunction!(duplicate_match, m)?)?;
+        m.add("BOT_NAMES", bots::BOT_NAMES.to_vec())?;
         m.add_class::<PyMusState>()?;
         m.add_function(wrap_pyfunction!(action_name, m)?)?;
         m.add_function(wrap_pyfunction!(card_name, m)?)?;
