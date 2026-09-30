@@ -1,0 +1,197 @@
+//! mus_engine: motor de Mus en Rust. Ver `state.rs` para la codificación de acciones.
+
+pub mod cards;
+pub mod hands;
+pub mod rng;
+pub mod state;
+
+pub use state::{Action, Fase, MusState, NUM_ACTIONS};
+
+#[cfg(feature = "python")]
+mod py {
+    use crate::cards::{card_name as rs_card_name, Hand};
+    use crate::hands::hand_class;
+    use crate::state::{self, Action, MusState, NUM_ACTIONS};
+    use pyo3::exceptions::PyValueError;
+    use pyo3::prelude::*;
+    use std::time::Instant;
+
+    fn to_deal(hands: Vec<Vec<u8>>) -> PyResult<[Hand; 4]> {
+        if hands.len() != 4 || hands.iter().any(|h| h.len() != 4) {
+            return Err(PyValueError::new_err("se esperan 4 manos de 4 cartas"));
+        }
+        let mut d = [[0u8; 4]; 4];
+        for (i, h) in hands.iter().enumerate() {
+            d[i].copy_from_slice(h);
+        }
+        Ok(d)
+    }
+
+    /// Estado completo (con información oculta) de una partida de mus.
+    #[pyclass(name = "MusState", module = "mus_engine")]
+    #[derive(Clone)]
+    pub struct PyMusState {
+        inner: MusState,
+    }
+
+    #[pymethods]
+    impl PyMusState {
+        #[new]
+        #[pyo3(signature = (mejor_de=3, seed=0, mano=None, corrida=None, deal=None))]
+        fn new(
+            mejor_de: u8,
+            seed: u64,
+            mano: Option<u8>,
+            corrida: Option<bool>,
+            deal: Option<Vec<Vec<u8>>>,
+        ) -> PyResult<Self> {
+            let deal = deal.map(to_deal).transpose()?;
+            MusState::new(mejor_de, seed, mano, corrida, deal)
+                .map(|inner| PyMusState { inner })
+                .map_err(PyValueError::new_err)
+        }
+
+        fn legal_actions(&self) -> Vec<u16> {
+            self.inner.legal_actions()
+        }
+
+        /// Máscara booleana de longitud NUM_ACTIONS.
+        fn legal_mask(&self) -> Vec<bool> {
+            let m = self.inner.legal_mask();
+            (0..NUM_ACTIONS).map(|i| m & (1u128 << i) != 0).collect()
+        }
+
+        fn apply(&mut self, action: u16) -> PyResult<()> {
+            self.inner.apply(action).map_err(PyValueError::new_err)
+        }
+
+        fn force_deal(&mut self, hands: Vec<Vec<u8>>) -> PyResult<()> {
+            let d = to_deal(hands)?;
+            self.inner.force_deal(d).map_err(PyValueError::new_err)
+        }
+
+        fn force_draws(&mut self, cards: Vec<u8>) {
+            self.inner.force_draws(&cards);
+        }
+
+        fn clone(&self) -> Self {
+            self.clone_state()
+        }
+
+        fn hand_class(&self, seat: usize) -> u16 {
+            hand_class(&self.inner.cartas[seat])
+        }
+
+        #[getter]
+        fn fase(&self) -> &'static str {
+            self.inner.fase.name()
+        }
+        #[getter]
+        fn turno(&self) -> Option<u8> {
+            self.inner.turno
+        }
+        #[getter]
+        fn mano(&self) -> u8 {
+            self.inner.mano
+        }
+        #[getter]
+        fn corrida(&self) -> bool {
+            self.inner.corrida
+        }
+        #[getter]
+        fn numero_mano(&self) -> u32 {
+            self.inner.numero_mano
+        }
+        #[getter]
+        fn tantos(&self) -> (u8, u8) {
+            (self.inner.tantos[0], self.inner.tantos[1])
+        }
+        #[getter]
+        fn vacas(&self) -> (u8, u8) {
+            (self.inner.vacas[0], self.inner.vacas[1])
+        }
+        #[getter]
+        fn ganador(&self) -> Option<u8> {
+            self.inner.ganador
+        }
+        #[getter]
+        fn lance(&self) -> Option<&'static str> {
+            self.inner.lance.map(|l| l.name())
+        }
+        #[getter]
+        fn cartas(&self) -> Vec<Vec<u16>> {
+            // u16 y no u8: pyo3 convierte Vec<u8> en `bytes`
+            self.inner.cartas.iter().map(|h| h.iter().map(|&c| c as u16).collect()).collect()
+        }
+        #[getter]
+        fn manos_terminadas(&self) -> u32 {
+            self.inner.manos_terminadas
+        }
+        #[getter]
+        fn is_terminal(&self) -> bool {
+            self.inner.is_terminal()
+        }
+        /// Cobros de la última mano terminada: (pareja, tantos, lance).
+        #[getter]
+        fn ultima_mano_cobros(&self) -> Vec<(u8, u8, &'static str)> {
+            self.inner
+                .ultima_mano_cobros
+                .iter()
+                .map(|c| (c.pareja, c.tantos, c.lance.name()))
+                .collect()
+        }
+
+        fn __repr__(&self) -> String {
+            let s = &self.inner;
+            format!(
+                "MusState(fase={}, turno={:?}, mano={}, tantos={:?}, vacas={:?}, lance={:?})",
+                s.fase.name(),
+                s.turno,
+                s.mano,
+                s.tantos,
+                s.vacas,
+                s.lance.map(|l| l.name())
+            )
+        }
+    }
+
+    impl PyMusState {
+        fn clone_state(&self) -> Self {
+            PyMusState { inner: self.inner.clone() }
+        }
+    }
+
+    #[pyfunction]
+    fn action_name(id: u16) -> PyResult<String> {
+        Action::from_id(id)
+            .map(|a| a.name())
+            .ok_or_else(|| PyValueError::new_err("id de acción fuera de rango"))
+    }
+
+    #[pyfunction]
+    fn card_name(c: u8) -> String {
+        rs_card_name(c)
+    }
+
+    /// Juega partidas completas con una política aleatoria sesgada, sin salir de Rust.
+    /// Devuelve (manos, decisiones, segundos).
+    #[pyfunction]
+    #[pyo3(signature = (n_games, seed=0, mejor_de=3))]
+    fn bench_random(py: Python<'_>, n_games: u32, seed: u64, mejor_de: u8) -> (u64, u64, f64) {
+        py.allow_threads(|| {
+            let t = Instant::now();
+            let (m, d) = state::bench_random(n_games, seed, mejor_de);
+            (m, d, t.elapsed().as_secs_f64())
+        })
+    }
+
+    #[pymodule]
+    fn mus_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add_class::<PyMusState>()?;
+        m.add_function(wrap_pyfunction!(action_name, m)?)?;
+        m.add_function(wrap_pyfunction!(card_name, m)?)?;
+        m.add_function(wrap_pyfunction!(bench_random, m)?)?;
+        m.add("NUM_ACTIONS", NUM_ACTIONS)?;
+        Ok(())
+    }
+}

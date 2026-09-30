@@ -1,0 +1,102 @@
+# Arquitectura técnica · IA de Mus a nivel maestro
+
+*Mus de 4 jugadores (2v2), 8 reyes / 8 ases, vaca a 40. Versión 0.1 — 30/09/2026.*
+
+## Resumen de decisiones
+
+| Pieza | Elección | Motivo |
+|---|---|---|
+| Motor de reglas | Motor propio en Rust con bindings Python (`engine/`) | La simulación es el cuello de botella del RL |
+| Referencia de reglas y UI | musarena (github.com/mus-cunef/mus) | Oráculo para tests diferenciales; web y arena para jugar con humanos y bots |
+| Teoría de juegos / verificación | OpenSpiel 2.x | CFR, Deep CFR, ESCHER y explotabilidad exacta en variantes reducidas |
+| Entrenamiento principal | Trainer propio en PyTorch, actor-learner (Ray core opcional) | Pérdidas a medida (KL al imán, crítico oráculo, cabezas de creencias) |
+| Algoritmo | PPO regularizado tipo MMD / R-NaD + crítico oráculo + liga | Políticas mixtas (farol) y convergencia hacia equilibrio |
+| Interoperabilidad | Wrapper PettingZoo AEC | Solo como API estándar |
+
+Descartados como núcleo: **RLlib** (pesado, API cambiante, incómodo para pérdidas a medida),
+**RLCard** (algoritmos clásicos que OpenSpiel ya cubre mejor), **PettingZoo** como motor (es solo una API).
+
+## 1. Reutilizar frente a escribir
+
+- **Reutilizar:** musarena (reglas, oráculo, web, arena de bots), heurísticas de masmus como
+  inspiración del baseline, OpenSpiel para validar en juegos pequeños, patrón actor-learner de DouZero.
+- **Escribir:** motor rápido (hecho), codificador de observaciones, abstracción de apuestas,
+  trainer, evaluación duplicada, aproximador de mejor respuesta (ABR).
+
+## 2. Representación
+
+### 2.1 Cartas
+Los palos no influyen en ningún lance: una mano es un multiconjunto de 8 rangos
+(A, 4, 5, 6, 7, S, C, R; doses = ases, treses = reyes) → **330 clases de mano**, abstracción sin pérdida.
+P(pares) = 0,566 · P(juego) = 0,268 · P(31) = 0,092.
+
+### 2.2 Observación por jugador
+| Bloque | Codificación |
+|---|---|
+| Mano propia | Embedding de clase (330) + conteos por rango (8) + features por lance y equity por asiento |
+| Posición | One-hot del asiento relativo a mano |
+| Marcador | Puntos propios y rivales (escalar + buckets), vacas, puntos que faltan |
+| Fase | Mus/descarte, lance actual, ronda de mus |
+| Descartes públicos | Nº de cartas pedidas por cada jugador en cada ronda |
+| Declaraciones | Pares y juego sí/no de cada jugador (públicas) |
+| Historial de apuestas | Secuencia de tokens (asiento relativo, lance, acción, cantidad) → transformer pequeño |
+| Resumen de lances | Apuesta vigente, cantidades, querido/no querido, puntos diferidos |
+| Señas (opcional) | Señas vistas del compañero |
+
+Red: tronco compartido; cabezas de **política** (logits enmascarados), **valor** (P de ganar la vaca),
+**creencias** (distribución sobre 330 clases para compañero y rivales, supervisada) y **resultado por lance**.
+**Crítico oráculo** con las 4 manos solo en entrenamiento.
+
+### 2.3 Acciones
+El motor usa 99 ids con el reglamento completo. Para RL se filtra a ~27 acciones:
+Mus, Corto, 15 descartes, Paso, Envido {2, 5, 10, lo que falta}, Subida {+2, +5, +10},
+Quiero, No quiero, Órdago. Declaraciones automáticas. Apuestas humanas fuera de rejilla →
+**mapeo pseudo-armónico**. Cantidades topadas con los puntos que faltan.
+
+### 2.4 Cooperación 2v2
+- Objetivo teórico: **TMECor** (acuerdo previo legal entre compañeros, sin comunicación durante la mano).
+  CFR pierde sus garantías en juegos de equipo.
+- Parámetros compartidos entre los 4 asientos: la red compartida *es* el acuerdo previo;
+  las señales implícitas emergen del self-play.
+- Riesgo de convenciones privadas → cross-play con población, regularización hacia juego humano,
+  métrica de "juego con compañero ajeno".
+- **Señas**: canal opcional de cheap talk (vocabulario fijo, intercepción rival con probabilidad *p*), fase F4.
+
+## 3. Algoritmo
+
+| Algoritmo | Veredicto |
+|---|---|
+| CFR / MCCFR tabular | Solo en variantes reducidas como referencia exacta |
+| Deep CFR / ESCHER | Benchmark en Mus a 2 jugadores |
+| NFSP | Superado |
+| DMC (DouZero) | Políticas casi deterministas: explotables en un juego de farol |
+| **PPO regularizado (MMD / R-NaD)** | **Elegido** |
+| Búsqueda ReBeL / Student of Games | Fase F5: re-resolución por lance con la cabeza de creencias |
+
+Pérdida: `L = PPO_clip + α·KL(π‖π_imán) + β·entropía + auxiliares`; el imán se renueva periódicamente.
+Recompensa: ±1 por vaca (shaping temporal con diferencial de puntos). Currículo de marcadores
+aleatorios para aprender los finales y el órdago.
+
+## 4. Pipeline
+
+| Fase | Contenido | Criterio de salida |
+|---|---|---|
+| F0 · Motor | Rust, reglas parametrizadas, diferencial vs musarena | ✅ 23.000 partidas sin discrepancias; ~10⁶ manos/s |
+| F1 · Baselines | B0 aleatorio; B1 heurístico con tablas de equity | B1 aplasta a B0 |
+| F2 · Validación | Mus a 2 jugadores reducido en OpenSpiel: CFR vs PPO-MMD | Explotabilidad comparable |
+| F3 · Self-play | 2v2 completo, crítico oráculo, currículo de marcador | Gana a B1 en duplicado con significación |
+| F4 · Liga | Principal + explotadores (estilo AlphaStar), PFSP, señas | ABR baja entre generaciones |
+| F5 · Búsqueda y humanos | Re-resolución con creencias, compañero humano, arena musarena | Resultados vs expertos |
+
+## 5. Evaluación
+- **Duplicado**: mismo orden de baraja con equipos intercambiados.
+- % de vacas y partidas con IC, puntos por mano, ladder Elo.
+- **ABR**: explotador entrenado contra el agente congelado = explotabilidad aproximada.
+- Rivales externos: bots de musarena, heurístico B1, humanos.
+
+## 6. Próximos pasos
+1. Codificador de observaciones en Rust (tensor por asiento + tokens de historial), con test de no-fuga
+   de información privada.
+2. Filtro de abstracción de apuestas sobre la máscara de 99 acciones.
+3. Baseline B1 con `equity_seat.csv` y evaluación duplicada contra B0.
+4. Variante "mus a 2 reducido" como juego de OpenSpiel para la fase F2.

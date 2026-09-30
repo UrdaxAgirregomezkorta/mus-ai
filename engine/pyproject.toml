@@ -1,0 +1,12 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "mus_engine"
+version = "0.1.0"
+requires-python = ">=3.9"
+description = "Motor rápido de Mus en Rust con bindings para Python"
+
+[tool.maturin]
+features = ["python"]

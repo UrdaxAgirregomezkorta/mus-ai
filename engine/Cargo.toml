@@ -1,0 +1,26 @@
+[package]
+name = "mus_engine"
+version = "0.1.0"
+edition = "2021"
+description = "Motor rápido de Mus (4 jugadores, 8 reyes) para self-play e investigación en RL"
+license = "MIT"
+
+[lib]
+name = "mus_engine"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["extension-module", "abi3-py39"], optional = true }
+
+[features]
+default = []
+python = ["dep:pyo3"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
