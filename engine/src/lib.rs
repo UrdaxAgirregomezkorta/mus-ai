@@ -5,6 +5,7 @@ pub mod cards;
 pub mod eval;
 pub mod hands;
 pub mod obs;
+pub mod rl;
 pub mod rng;
 pub mod state;
 
@@ -15,7 +16,7 @@ mod py {
     use crate::cards::{card_name as rs_card_name, Hand};
     use crate::hands::hand_class;
     use crate::obs;
-    use crate::{bots, eval};
+    use crate::{bots, eval, rl};
     use crate::hands::SENAS;
     use crate::state::{self, Action, Config, MusState, NUM_ACTIONS};
     use pyo3::exceptions::PyValueError;
@@ -60,6 +61,20 @@ mod py {
             MusState::with_config(cfg, seed, mano, corrida, deal)
                 .map(|inner| PyMusState { inner })
                 .map_err(PyValueError::new_err)
+        }
+
+        /// Máscara de acciones del espacio de aprendizaje (longitud RL_NUM_ACTIONS).
+        fn rl_legal_mask(&self) -> Vec<bool> {
+            let m = rl::rl_legal_mask(&self.inner);
+            (0..rl::RL_NUM_ACTIONS).map(|i| m & (1u64 << i) != 0).collect()
+        }
+
+        /// Aplica una acción del espacio de aprendizaje (índice 0..RL_NUM_ACTIONS).
+        fn apply_rl(&mut self, a: usize) -> PyResult<()> {
+            if a >= rl::RL_NUM_ACTIONS {
+                return Err(PyValueError::new_err("acción RL fuera de rango"));
+            }
+            self.inner.apply(rl::rl_to_engine(a)).map_err(PyValueError::new_err)
         }
 
         fn legal_actions(&self) -> Vec<u16> {
@@ -267,6 +282,9 @@ mod py {
         m.add_function(wrap_pyfunction!(bot_action, m)?)?;
         m.add_function(wrap_pyfunction!(duplicate_match, m)?)?;
         m.add("BOT_NAMES", bots::BOT_NAMES.to_vec())?;
+        m.add("RL_NUM_ACTIONS", rl::RL_NUM_ACTIONS)?;
+        m.add("RL_TO_ENGINE", rl::RL_TO_ENGINE.to_vec())?;
+        m.add("RL_ACTION_NAMES", (0..rl::RL_NUM_ACTIONS).map(rl::rl_action_name).collect::<Vec<_>>())?;
         m.add_class::<PyMusState>()?;
         m.add_function(wrap_pyfunction!(action_name, m)?)?;
         m.add_function(wrap_pyfunction!(card_name, m)?)?;

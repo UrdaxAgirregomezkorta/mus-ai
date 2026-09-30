@@ -23,8 +23,8 @@ chivato/entrenador y por último compañero de una persona.
 | Señas tradicionales (11) con intercepción rival | ✅ |
 | Rival de referencia B1 (`engine/src/bots.rs`) | ✅ gana al aleatorio el 93,7 %; no hace trampas (test) |
 | Evaluación duplicada en Rust y en Python | ✅ mismas cartas por silla, equipos cambiados, IC 95 % |
-| Abstracción de apuestas para RL | ⏭️ siguiente |
-| Red neuronal y primer entrenamiento | ⏭️ |
+| Espacio de acciones para aprender (`engine/src/rl.rs`, 45 acciones) | ✅ |
+| Red neuronal y primer entrenamiento | ⏭️ siguiente |
 
 ### Resultados de referencia (evaluación duplicada, con señas, p_pillar = 0,2)
 
@@ -54,6 +54,7 @@ mus-ai/
     src/obs.rs            observación por jugador + test de no-fuga
     src/bots.rs           B0 aleatorio y B1 heurístico (tablas por clase, posición y seña del compañero)
     src/eval.rs           evaluación duplicada multihilo
+    src/rl.rs             espacio de 45 acciones para el aprendizaje
     src/lib.rs            bindings Python
     src/bin/bench.rs      benchmark multihilo
   musai/tables/           tablas combinatorias (mus_tables.py)
@@ -181,8 +182,27 @@ probabilidad `p_pillar` (0,2 por defecto). Quien no la pilla no sabe ni que hubo
 | 99 | Sin seña |
 | 100..110 | Seña k (ver tabla de señas), id = 100 + k |
 
-El motor admite siempre el reglamento completo; la abstracción de apuestas para RL
-(envidos {2, 5, 10}, subidas {+2, +5, +10}) se aplicará como un filtro sobre esta máscara.
+El motor admite siempre el reglamento completo.
+
+### Espacio de acciones para aprender (`s.rl_legal_mask()`, `s.apply_rl(a)`)
+
+Cuando la máquina **apuesta**, elige en una rejilla con las cantidades habituales; para
+**responder** no hay recorte (quiero, no quiero, subir u órdago ante cualquier apuesta) y la
+observación ve la cantidad exacta que le han envidado.
+
+| índice RL | acción |
+|---|---|
+| 0 / 1 | Mus / No hay mus |
+| 2..16 | Descarte (máscara 1..15) |
+| 17 | Paso |
+| 18..25 | Envido 2, 3, 4, 5, 7, 10, 15, 20 |
+| 26..29 | Reenvido +2, +3, +5, +10 |
+| 30 | Órdago |
+| 31 / 32 | Quiero / No quiero |
+| 33 | Sin seña |
+| 34..44 | Seña k |
+
+Constantes: `me.RL_NUM_ACTIONS` (45), `me.RL_TO_ENGINE`, `me.RL_ACTION_NAMES`.
 
 > ⚠️ El id de un descarte revela posiciones de la mano ordenada. Por eso la observación
 > (`obs.rs`) solo muestra a los demás **cuántas** cartas se descartó cada jugador.

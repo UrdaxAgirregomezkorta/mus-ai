@@ -56,10 +56,12 @@ Red: tronco compartido; cabezas de **política** (logits enmascarados), **valor*
 **Crítico oráculo** con las 4 manos solo en entrenamiento.
 
 ### 2.3 Acciones
-El motor usa 99 ids con el reglamento completo. Para RL se filtra a ~27 acciones:
-Mus, Corto, 15 descartes, Paso, Envido {2, 5, 10, lo que falta}, Subida {+2, +5, +10},
-Quiero, No quiero, Órdago. Declaraciones automáticas. Apuestas humanas fuera de rejilla →
-**mapeo pseudo-armónico**. Cantidades topadas con los puntos que faltan.
+El motor usa 111 ids con el reglamento completo (incluidas las señas). Para aprender se usa
+un espacio de **45 acciones** (`engine/src/rl.rs`, decisión del 01/10/2026: rejilla amplia en
+lugar de 4 envites): Mus, Corto, 15 descartes, Paso, Envido {2, 3, 4, 5, 7, 10, 15, 20},
+Reenvido {+2, +3, +5, +10}, Órdago, Quiero, No quiero, Sin seña y 11 señas. Declaraciones
+automáticas. Solo se recorta al **apostar**: se puede responder a cualquier apuesta y la
+observación codifica la cantidad exacta, así que no hace falta traducir apuestas humanas.
 
 ### 2.4 Cooperación 2v2
 - Objetivo teórico: **TMECor** (acuerdo previo legal entre compañeros, sin comunicación durante la mano).
@@ -111,7 +113,8 @@ aleatorios para aprender los finales y el órdago.
    compañero) y evaluación duplicada en Rust y Python. B1 gana al aleatorio el 93,7 % ± 0,5;
    B1 con señas gana a B1 sin señas el 53,1 % ± 0,4. Test anti-trampas del bot (detecta una
    trampa provocada).
-4. Filtro de abstracción de apuestas sobre la máscara de 99 acciones.
+4. ✅ Espacio de acciones para aprender (45 acciones, rejilla amplia de envites; test de que
+   siempre hay acción legal y de que se puede responder a cualquier apuesta).
 5. Variante "mus a 2 reducido" como juego de OpenSpiel para la fase F2.
 6. (Mejora menor) añadir a la observación las cartas que yo mismo he tirado en la mano.
 
