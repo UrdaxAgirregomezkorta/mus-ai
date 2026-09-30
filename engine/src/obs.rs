@@ -10,7 +10,8 @@
 //! - `hand_class`: la clase 0..330 de mi mano, para una capa de embedding.
 //!
 //! Qué NO entra nunca: cartas de los otros tres, orden o contenido del mazo, generador
-//! aleatorio, y **qué** cartas se descartó cada uno (solo **cuántas**). Lo garantiza el test
+//! aleatorio, **qué** cartas se descartó cada uno (solo **cuántas**), las señas rivales que
+//! no ha pillado (ni siquiera si las hubo) ni si a él le han pillado las suyas. Lo garantiza el test
 //! `obs_no_filtra_informacion_oculta`, que cambia toda la información oculta y exige que la
 //! observación salga idéntica.
 
@@ -20,9 +21,9 @@ use crate::state::*;
 
 pub const MAX_RONDAS_OBS: usize = 5; // rondas de mus distinguidas (la 5ª agrupa el resto)
 pub const MAX_TOKENS: usize = 64;
-pub const TOKEN_DIM: usize = 23;
-/// Reservado para las señas (paso siguiente). Hoy va a cero; la dimensión ya es estable.
-pub const SENAS_DIM: usize = 24;
+pub const TOKEN_DIM: usize = 35;
+/// Señas vistas en la ronda de mus actual: 4 asientos relativos × 11 señas.
+pub const SENAS_DIM: usize = 4 * N_SENAS;
 
 /// (nombre, tamaño) de cada bloque del vector plano, en orden.
 pub const OBS_LAYOUT: &[(&str, usize)] = &[
@@ -33,7 +34,7 @@ pub const OBS_LAYOUT: &[(&str, usize)] = &[
     ("posicion", 10),
     ("marcador", 20),
     ("vacas", 7),
-    ("fase", 14),
+    ("fase", 15),
     ("descartes_publicos", 4 * MAX_RONDAS_OBS),
     ("declaraciones", 10),
     ("resultados_lances", 5 * 9),
@@ -101,6 +102,7 @@ fn categoria(a: Action) -> (usize, f32) {
         Action::Ordago => (6, 1.0),
         Action::Quiero => (7, 0.0),
         Action::NoQuiero => (8, 0.0),
+        Action::SinSena | Action::Sena(_) => (9, 0.0),
     }
 }
 
@@ -148,7 +150,7 @@ pub fn encode(s: &MusState, seat: u8) -> Observation {
     w.flag(s.vacas_para_ganar == 3);
 
     // --- fase ----------------------------------------------------------------------------
-    w.one_hot(Some(s.fase as usize), 4);
+    w.one_hot(Some(s.fase as usize), 5);
     w.one_hot(s.lance.map(|l| l as usize), 5);
     w.one_hot(Some((s.ronda_mus as usize).min(MAX_RONDAS_OBS - 1)), MAX_RONDAS_OBS);
 
@@ -222,17 +224,29 @@ pub fn encode(s: &MusState, seat: u8) -> Observation {
         }
     }
 
-    // --- señas (paso siguiente) ----------------------------------------------------------
-    w.zeros(SENAS_DIM);
+    // --- señas que he visto en esta ronda de mus (las de cartas anteriores ya no valen) ---
+    let mut senas = [0f32; SENAS_DIM];
+    for e in &s.hist {
+        if e.vis & (1 << seat) != 0 && e.ronda_mus == s.ronda_mus {
+            if let Some(Action::Sena(k)) = Action::from_id(e.action) {
+                senas[rel(seat, e.seat) * N_SENAS + k as usize] = 1.0;
+            }
+        }
+    }
+    for x in senas {
+        w.push(x);
+    }
     debug_assert_eq!(w.v.len(), OBS_DIM);
 
     // --- historial de la mano como tokens ------------------------------------------------
     let mut tokens = vec![0f32; MAX_TOKENS * TOKEN_DIM];
-    let start = s.hist.len().saturating_sub(MAX_TOKENS);
+    // Solo los eventos que este asiento ha visto (todo es público salvo las señas).
+    let visibles: Vec<&Evento> = s.hist.iter().filter(|e| e.vis & (1 << seat) != 0).collect();
+    let start = visibles.len().saturating_sub(MAX_TOKENS);
     let mut total_lance = 0f32;
     let mut lance_prev = 255u8;
     let mut n_tokens = 0;
-    for (i, e) in s.hist.iter().enumerate() {
+    for (i, e) in visibles.iter().enumerate() {
         if e.lance != lance_prev {
             total_lance = 0.0;
             lance_prev = e.lance;
@@ -251,11 +265,14 @@ pub fn encode(s: &MusState, seat: u8) -> Observation {
         let (cat, amount) = categoria(a);
         t[rel(seat, e.seat)] = 1.0; // 0..4
         t[4 + if e.lance == 255 { 5 } else { e.lance as usize }] = 1.0; // 4..10
-        t[10 + cat] = 1.0; // 10..19
-        t[19] = amount;
-        t[20] = total_lance;
-        t[21] = (e.ronda_mus as f32 / 4.0).min(1.0);
-        t[22] = (e.seat % 2 == my_team) as u8 as f32;
+        t[10 + cat] = 1.0; // 10..20
+        if let Action::Sena(k) = a {
+            t[20 + k as usize] = 1.0; // 20..31
+        }
+        t[31] = amount;
+        t[32] = total_lance;
+        t[33] = (e.ronda_mus as f32 / 4.0).min(1.0);
+        t[34] = (e.seat % 2 == my_team) as u8 as f32;
         n_tokens += 1;
     }
 
@@ -270,7 +287,8 @@ mod tests {
     fn partidas<F: FnMut(&MusState)>(n: u64, mut f: F) {
         let mut rng = Rng::new(99);
         for g in 0..n {
-            let mut s = MusState::new(if g % 4 == 0 { 5 } else { 3 }, g, None, None, None).unwrap();
+            let cfg = Config { mejor_de: if g % 4 == 0 { 5 } else { 3 }, senas: g % 2 == 0, p_pillar: 0.3 };
+            let mut s = MusState::with_config(cfg, g, None, None, None).unwrap();
             while !s.is_terminal() {
                 f(&s);
                 let a = random_biased_action(&s, &mut rng);
@@ -324,6 +342,36 @@ mod tests {
         assert!(distintas > 100);
     }
 
+    /// El compañero siempre ve mi seña; un rival solo si la pilla.
+    #[test]
+    fn senas_las_ve_quien_debe() {
+        let (mut vistas_rival, mut total) = (0u32, 0u32);
+        partidas(200, |s| {
+            if !s.senas {
+                return;
+            }
+            for e in &s.hist {
+                if let Some(Action::Sena(k)) = Action::from_id(e.action) {
+                    if e.ronda_mus != s.ronda_mus {
+                        continue;
+                    }
+                    let socio = (e.seat + 2) % 4;
+                    let o = encode(s, socio);
+                    let base = OBS_DIM - SENAS_DIM;
+                    assert_eq!(o.flat[base + 2 * N_SENAS + k as usize], 1.0, "el compañero no ve la seña");
+                    for rival in [(e.seat + 1) % 4, (e.seat + 3) % 4] {
+                        total += 1;
+                        let vista = encode(s, rival).flat[base + rel(rival, e.seat) * N_SENAS + k as usize] == 1.0;
+                        assert_eq!(vista, e.vis & (1 << rival) != 0);
+                        vistas_rival += vista as u32;
+                    }
+                }
+            }
+        });
+        let frac = vistas_rival as f64 / total as f64;
+        assert!(total > 1000 && (frac - 0.3).abs() < 0.05, "pilladas {frac:.3} de {total}");
+    }
+
     /// Los descartes de los demás solo aportan cuántas cartas, nunca cuáles.
     #[test]
     fn tokens_de_descarte_solo_cuentan_cartas() {
@@ -332,7 +380,7 @@ mod tests {
             for k in 0..o.n_tokens {
                 let t = &o.tokens[k * TOKEN_DIM..(k + 1) * TOKEN_DIM];
                 if t[12] == 1.0 {
-                    assert!([0.25, 0.5, 0.75, 1.0].contains(&t[19]));
+                    assert!([0.25, 0.5, 0.75, 1.0].contains(&t[31]));
                 }
             }
         });

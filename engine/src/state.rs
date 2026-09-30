@@ -14,9 +14,17 @@
 //! | 96        | Órdago                                               |
 //! | 97        | Quiero                                               |
 //! | 98        | No quiero                                            |
+//! | 99        | Sin seña (solo con señas activadas)                  |
+//! | 100..=110 | Seña k (k = 0..11, ver `hands::SENAS`): id = 100 + k |
 //!
 //! La abstracción de apuestas para RL (p. ej. envidos {2,5,10}) se aplica **encima**
 //! filtrando esta máscara; el motor siempre admite el reglamento completo.
+//!
+//! ## Señas (opcionales, `Config::senas`)
+//! Tras cada reparto y tras cada ronda de descartes hay una fase de señas: desde la mano,
+//! cada jugador hace una seña **verdadera** de su mano o ninguna. El compañero siempre la
+//! ve; cada rival la pilla con probabilidad `p_pillar` (azar oculto: quien no la pilla no
+//! sabe ni que hubo seña). Con señas desactivadas el motor es idéntico a musarena.
 
 use crate::cards::*;
 use crate::hands::*;
@@ -24,7 +32,7 @@ use crate::rng::Rng;
 
 pub const TANTOS_VACA: u8 = 40;
 pub const APUESTA_MAX: u8 = 40;
-pub const NUM_ACTIONS: usize = 99;
+pub const NUM_ACTIONS: usize = 111;
 
 pub const A_MUS: u16 = 0;
 pub const A_NO_HAY_MUS: u16 = 1;
@@ -32,6 +40,25 @@ pub const A_PASO: u16 = 17;
 pub const A_ORDAGO: u16 = 96;
 pub const A_QUIERO: u16 = 97;
 pub const A_NO_QUIERO: u16 = 98;
+pub const A_SIN_SENA: u16 = 99;
+pub const A_SENA0: u16 = 100;
+
+/// Visibilidad de un evento: bit s = el asiento s lo ha visto.
+pub const VIS_TODOS: u8 = 0b1111;
+
+/// Opciones de la partida.
+#[derive(Clone, Copy, Debug)]
+pub struct Config {
+    pub mejor_de: u8,
+    pub senas: bool,
+    pub p_pillar: f32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { mejor_de: 3, senas: false, p_pillar: 0.2 }
+    }
+}
 
 const LANCES: [Lance; 4] = [Lance::Grande, Lance::Chica, Lance::Pares, Lance::Juego];
 
@@ -46,6 +73,8 @@ pub enum Action {
     Ordago,
     Quiero,
     NoQuiero,
+    SinSena,
+    Sena(u8),
 }
 
 impl Action {
@@ -60,6 +89,8 @@ impl Action {
             Action::Ordago => A_ORDAGO,
             Action::Quiero => A_QUIERO,
             Action::NoQuiero => A_NO_QUIERO,
+            Action::SinSena => A_SIN_SENA,
+            Action::Sena(k) => A_SENA0 + k as u16,
         }
     }
 
@@ -74,6 +105,8 @@ impl Action {
             96 => Action::Ordago,
             97 => Action::Quiero,
             98 => Action::NoQuiero,
+            99 => Action::SinSena,
+            100..=110 => Action::Sena((id - A_SENA0) as u8),
             _ => return None,
         })
     }
@@ -90,6 +123,8 @@ impl Action {
             Action::Ordago => "Órdago".into(),
             Action::Quiero => "Quiero".into(),
             Action::NoQuiero => "No quiero".into(),
+            Action::SinSena => "Sin seña".into(),
+            Action::Sena(k) => format!("Seña: {}", SENAS[k as usize]),
         }
     }
 }
@@ -101,16 +136,18 @@ pub enum Fase {
     Descarte = 1,
     Lance = 2,
     Fin = 3,
+    Senas = 4,
 }
 
 impl Fase {
-    /// Mismos textos que `musarena.state.Fase.value`.
+    /// Mismos textos que `musarena.state.Fase.value` (más "señas", que musarena no tiene).
     pub fn name(self) -> &'static str {
         match self {
             Fase::Mus => "mus",
             Fase::Descarte => "descarte",
             Fase::Lance => "lance",
             Fase::Fin => "fin de la partida",
+            Fase::Senas => "señas",
         }
     }
 }
@@ -200,6 +237,8 @@ pub struct Evento {
     pub action: u16,
     pub lance: u8,
     pub ronda_mus: u8,
+    /// Quién ha visto el evento (bit por asiento). Todo es público salvo las señas.
+    pub vis: u8,
 }
 
 // ------------------------------------------------------------------------------ baraja
@@ -272,6 +311,9 @@ impl Deck {
 #[derive(Clone, Debug)]
 pub struct MusState {
     pub vacas_para_ganar: u8,
+    pub senas: bool,
+    pub p_pillar: f32,
+    senas_hechas: u8,
     rng: Rng,
     deck: Deck,
     pub mano: u8,
@@ -321,8 +363,24 @@ impl MusState {
         corrida: Option<bool>,
         deal: Option<[Hand; 4]>,
     ) -> Result<Self, String> {
+        let cfg = Config { mejor_de, ..Config::default() };
+        MusState::with_config(cfg, seed, mano, corrida, deal)
+    }
+
+    /// Como `new`, pero con todas las opciones (p. ej. señas).
+    pub fn with_config(
+        cfg: Config,
+        seed: u64,
+        mano: Option<u8>,
+        corrida: Option<bool>,
+        deal: Option<[Hand; 4]>,
+    ) -> Result<Self, String> {
+        let mejor_de = cfg.mejor_de;
         if mejor_de != 3 && mejor_de != 5 {
             return Err("La partida se juega al mejor de 3 o de 5 vacas".into());
+        }
+        if !(0.0..=1.0).contains(&cfg.p_pillar) {
+            return Err("p_pillar debe estar entre 0 y 1".into());
         }
         let mut rng = Rng::new(seed);
         let corrida = corrida.unwrap_or(mano.is_none());
@@ -334,6 +392,9 @@ impl MusState {
         let deck = Deck::fresh(&mut rng);
         let mut s = MusState {
             vacas_para_ganar: mejor_de / 2 + 1,
+            senas: cfg.senas,
+            p_pillar: cfg.p_pillar,
+            senas_hechas: 0,
             rng,
             deck,
             mano,
@@ -427,12 +488,31 @@ impl MusState {
         t.forced_deal = None;
         t.forced_draws.clear();
         for e in t.hist.iter_mut() {
-            if e.seat != seat {
-                if let Some(Action::Descarte(m)) = Action::from_id(e.action) {
+            if e.seat == seat {
+                continue; // lo mío lo sé todo
+            }
+            match Action::from_id(e.action) {
+                Some(Action::Descarte(m)) => {
                     let n = m.count_ones();
                     let masks: Vec<u8> = (1..16u8).filter(|x| x.count_ones() == n).collect();
                     e.action = Action::Descarte(masks[rng.below(masks.len() as u32) as usize]).id();
                 }
+                Some(Action::SinSena) | Some(Action::Sena(_)) => {
+                    if e.vis & (1 << seat) == 0 {
+                        // No la vi: pudo ser cualquier seña o ninguna, vista por cualquiera menos yo.
+                        let k = rng.below(12) as u16;
+                        e.action = if k == 11 { A_SIN_SENA } else { A_SENA0 + k };
+                        e.vis = ((rng.below(16) as u8) | (1 << e.seat)) & !(1 << seat);
+                    } else {
+                        // La vi: su contenido es fijo, pero no sé qué rival más la pilló.
+                        for x in 0..4u8 {
+                            if x != seat && x != e.seat && x != (e.seat + 2) % 4 {
+                                if rng.below(2) == 1 { e.vis |= 1 << x } else { e.vis &= !(1 << x) }
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         t
@@ -453,6 +533,10 @@ impl MusState {
     pub fn legal_mask(&self) -> u128 {
         match self.fase {
             Fase::Fin => 0,
+            Fase::Senas => {
+                let verdaderas = senas_verdaderas(&self.cartas[self.turno.unwrap() as usize]) as u128;
+                (1u128 << A_SIN_SENA) | (verdaderas << A_SENA0)
+            }
             Fase::Mus => 0b11,
             Fase::Descarte => ((1u128 << 15) - 1) << 2,
             Fase::Lance => {
@@ -499,6 +583,7 @@ impl MusState {
         let a = Action::from_id(id).unwrap();
         let asiento = self.turno.unwrap();
         match self.fase {
+            Fase::Senas => self.aplicar_sena(asiento, a),
             Fase::Mus => self.aplicar_mus(asiento, a),
             Fase::Descarte => self.aplicar_descarte(asiento, a),
             Fase::Lance => self.aplicar_apuesta(asiento, a),
@@ -509,7 +594,37 @@ impl MusState {
 
     fn push_hist(&mut self, seat: u8, a: Action) {
         let lance = self.lance.map_or(255, |l| l as u8);
-        self.hist.push(Evento { seat, action: a.id(), lance, ronda_mus: self.ronda_mus });
+        self.hist.push(Evento { seat, action: a.id(), lance, ronda_mus: self.ronda_mus, vis: VIS_TODOS });
+    }
+
+    /// Fase de mus, precedida de la fase de señas si están activadas.
+    fn abrir_ronda_mus(&mut self) {
+        self.mus_pedidos = 0;
+        self.senas_hechas = 0;
+        self.fase = if self.senas { Fase::Senas } else { Fase::Mus };
+        self.turno = Some(self.mano);
+    }
+
+    fn aplicar_sena(&mut self, asiento: u8, a: Action) {
+        // Quien la hace y su compañero la ven; cada rival la pilla con probabilidad p_pillar.
+        // "Sin seña" solo lo sabe quien la decide (los demás no distinguen nada).
+        let mut vis = 1u8 << asiento;
+        if let Action::Sena(_) = a {
+            vis |= 1 << ((asiento + 2) % 4);
+            for rival in [(asiento + 1) % 4, (asiento + 3) % 4] {
+                if self.rng.f64() < self.p_pillar as f64 {
+                    vis |= 1 << rival;
+                }
+            }
+        }
+        self.hist.push(Evento { seat: asiento, action: a.id(), lance: 255, ronda_mus: self.ronda_mus, vis });
+        self.senas_hechas += 1;
+        if self.senas_hechas == 4 {
+            self.fase = Fase::Mus;
+            self.turno = Some(self.mano);
+        } else {
+            self.turno = Some(siguiente(asiento));
+        }
     }
 
     // -------------------------------------------------------------- reparto y mus
@@ -551,6 +666,7 @@ impl MusState {
         self.decl_pares = None;
         self.decl_juego = None;
         self.hist.clear();
+        self.abrir_ronda_mus();
     }
 
     fn aplicar_mus(&mut self, asiento: u8, a: Action) {
@@ -608,10 +724,8 @@ impl MusState {
         self.cartas[asiento as usize] = nueva;
         self.descartes_hechos += 1;
         if self.descartes_hechos == 4 {
-            self.fase = Fase::Mus;
-            self.mus_pedidos = 0;
             self.ronda_mus += 1;
-            self.turno = Some(self.mano);
+            self.abrir_ronda_mus();
         } else {
             self.turno = Some(siguiente(asiento));
         }
@@ -832,6 +946,10 @@ pub fn random_biased_action(s: &MusState, rng: &mut Rng) -> u16 {
         }
     };
     match s.fase {
+        Fase::Senas => {
+            let senas = mask & (((1u128 << N_SENAS) - 1) << A_SENA0);
+            if senas == 0 || rng.f64() < 0.5 { A_SIN_SENA } else { pick(rng, senas) }
+        }
         Fase::Mus => if rng.f64() < 0.6 { A_MUS } else { A_NO_HAY_MUS },
         Fase::Descarte => 2 + rng.below(15) as u16,
         Fase::Lance => {
@@ -867,10 +985,14 @@ pub fn random_biased_action(s: &MusState, rng: &mut Rng) -> u16 {
 
 /// Juega `n_games` partidas completas con la política sesgada. Devuelve (manos, decisiones).
 pub fn bench_random(n_games: u32, seed: u64, mejor_de: u8) -> (u64, u64) {
+    bench_random_cfg(n_games, seed, Config { mejor_de, ..Config::default() })
+}
+
+pub fn bench_random_cfg(n_games: u32, seed: u64, cfg: Config) -> (u64, u64) {
     let mut rng = Rng::new(seed ^ 0xDEAD_BEEF);
     let (mut manos, mut decisiones) = (0u64, 0u64);
     for g in 0..n_games {
-        let mut s = MusState::new(mejor_de, seed.wrapping_add(g as u64), None, None, None).unwrap();
+        let mut s = MusState::with_config(cfg, seed.wrapping_add(g as u64), None, None, None).unwrap();
         while !s.is_terminal() {
             let a = random_biased_action(&s, &mut rng);
             s.apply(a).unwrap();
@@ -909,6 +1031,37 @@ mod tests {
             assert!(s.ganador.is_some());
             assert_eq!(s.vacas[s.ganador.unwrap() as usize], 2);
         }
+    }
+
+    #[test]
+    fn fase_de_senas() {
+        let cfg = Config { senas: true, ..Config::default() };
+        let mut rng = Rng::new(3);
+        let mut hechas = 0;
+        for g in 0..300 {
+            let mut s = MusState::with_config(cfg, g, Some(0), Some(false), None).unwrap();
+            assert_eq!(s.fase, Fase::Senas);
+            while !s.is_terminal() {
+                if s.fase == Fase::Senas {
+                    // solo señas verdaderas (y siempre se puede no hacer ninguna)
+                    let h = s.cartas[s.turno.unwrap() as usize];
+                    let v = senas_verdaderas(&h);
+                    for id in s.legal_actions() {
+                        match Action::from_id(id).unwrap() {
+                            Action::Sena(k) => assert!(v & (1 << k) != 0),
+                            Action::SinSena => {}
+                            a => panic!("acción {a:?} en fase de señas"),
+                        }
+                    }
+                    hechas += 1;
+                }
+                s.apply(random_biased_action(&s, &mut rng)).unwrap();
+            }
+        }
+        assert!(hechas > 1000);
+        // sin señas, nunca aparece la fase
+        let s = MusState::new(3, 1, Some(0), Some(false), None).unwrap();
+        assert_eq!(s.fase, Fase::Mus);
     }
 
     #[test]

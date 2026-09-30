@@ -13,7 +13,8 @@ mod py {
     use crate::cards::{card_name as rs_card_name, Hand};
     use crate::hands::hand_class;
     use crate::obs;
-    use crate::state::{self, Action, MusState, NUM_ACTIONS};
+    use crate::hands::SENAS;
+    use crate::state::{self, Action, Config, MusState, NUM_ACTIONS};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::PyDict;
@@ -40,16 +41,20 @@ mod py {
     #[pymethods]
     impl PyMusState {
         #[new]
-        #[pyo3(signature = (mejor_de=3, seed=0, mano=None, corrida=None, deal=None))]
+        #[pyo3(signature = (mejor_de=3, seed=0, mano=None, corrida=None, deal=None, senas=true, p_pillar=0.2))]
+        #[allow(clippy::too_many_arguments)]
         fn new(
             mejor_de: u8,
             seed: u64,
             mano: Option<u8>,
             corrida: Option<bool>,
             deal: Option<Vec<Vec<u8>>>,
+            senas: bool,
+            p_pillar: f32,
         ) -> PyResult<Self> {
             let deal = deal.map(to_deal).transpose()?;
-            MusState::new(mejor_de, seed, mano, corrida, deal)
+            let cfg = Config { mejor_de, senas, p_pillar };
+            MusState::with_config(cfg, seed, mano, corrida, deal)
                 .map(|inner| PyMusState { inner })
                 .map_err(PyValueError::new_err)
         }
@@ -104,6 +109,10 @@ mod py {
         #[getter]
         fn fase(&self) -> &'static str {
             self.inner.fase.name()
+        }
+        #[getter]
+        fn senas(&self) -> bool {
+            self.inner.senas
         }
         #[getter]
         fn turno(&self) -> Option<u8> {
@@ -215,6 +224,7 @@ mod py {
         m.add("MAX_TOKENS", obs::MAX_TOKENS)?;
         m.add("TOKEN_DIM", obs::TOKEN_DIM)?;
         m.add("OBS_LAYOUT", obs::OBS_LAYOUT.to_vec())?;
+        m.add("SENAS", SENAS.to_vec())?;
         Ok(())
     }
 }

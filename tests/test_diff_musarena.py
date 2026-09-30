@@ -103,7 +103,7 @@ def play_game(seed: int, mejor_de: int = 3) -> tuple[int, int]:
     rng = random.Random(seed * 7919 + 1)
     ms = nueva_partida(mejor_de=mejor_de, seed=seed)
     rs = me.MusState(mejor_de, seed=seed, mano=ms.mano, corrida=ms.corrida,
-                     deal=[[cid(c) for c in h] for h in ms.cartas])
+                     deal=[[cid(c) for c in h] for h in ms.cartas], senas=False)
     compare(ms, rs, f"seed={seed} inicio")
     steps = 0
     while ms.fase is not Fase.FIN:

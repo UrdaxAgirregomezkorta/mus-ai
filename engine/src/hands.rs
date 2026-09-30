@@ -208,6 +208,53 @@ pub fn hand_class(h: &Hand) -> u16 {
     class_table()[counts_key(&cnt)]
 }
 
+// ------------------------------------------------------------------ señas
+
+/// Señas tradicionales (vocabulario fijo). Solo se puede hacer una seña **verdadera**.
+pub const SENAS: [&str; 11] = [
+    "dos reyes",   // morderse el labio inferior
+    "tres reyes",  // morderse el labio inferior de lado
+    "dos ases",    // sacar la punta de la lengua de frente
+    "tres ases",   // sacar la punta de la lengua de lado
+    "medias",      // torcer los labios cerrados hacia un lado
+    "duples",      // levantar las cejas
+    "31",          // guiñar un ojo
+    "30",          // alzar ambos hombros
+    "29",          // alzar un hombro
+    "ciego",       // cerrar ambos ojos
+    "solomillo",   // beso sin sonido: tres reyes y un as
+];
+pub const N_SENAS: usize = SENAS.len();
+
+/// Máscara (bit k = seña k) de las señas que son verdad para esta mano.
+pub fn senas_verdaderas(h: &Hand) -> u16 {
+    let mut reyes = 0;
+    let mut ases = 0;
+    for &c in h {
+        match rank_idx(c) {
+            7 => reyes += 1,
+            0 => ases += 1,
+            _ => {}
+        }
+    }
+    let tp = tipo_pares(h);
+    let p = puntos(h);
+    let conds = [
+        reyes == 2,
+        reyes == 3,
+        ases == 2,
+        ases == 3,
+        tp == 2,
+        tp == 3,
+        p == 31,
+        p == 30,
+        p == 29,
+        tp == 0 && p < 29,
+        reyes == 3 && ases == 1,
+    ];
+    conds.iter().enumerate().fold(0u16, |m, (k, &b)| if b { m | (1 << k) } else { m })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,5 +309,17 @@ mod tests {
         assert_eq!(hand_class(&mano([1, 1, 1, 1])), 0);
         assert_eq!(hand_class(&mano([12, 12, 3, 3])), 329);
         assert_eq!(hand_class(&mano([2, 1, 2, 1])), 0);
+    }
+
+    #[test]
+    fn senas() {
+        let nombres = |m: u16| -> Vec<&str> { (0..N_SENAS).filter(|k| m & (1 << k) != 0).map(|k| SENAS[k]).collect() };
+        // tres reyes y un as: solomillo, pero también tres reyes, medias y la 31
+        assert_eq!(nombres(senas_verdaderas(&mano([12, 3, 12, 1]))), ["tres reyes", "medias", "31", "solomillo"]);
+        assert_eq!(nombres(senas_verdaderas(&mano([12, 12, 1, 2]))), ["dos reyes", "dos ases", "duples"]);
+        assert_eq!(nombres(senas_verdaderas(&mano([12, 11, 7, 4]))), ["31"]); // 10+10+7+4
+        assert_eq!(nombres(senas_verdaderas(&mano([12, 11, 6, 4]))), ["30"]);
+        assert_eq!(nombres(senas_verdaderas(&mano([12, 7, 5, 4]))), ["ciego"]); // 26, sin pares
+        assert_eq!(nombres(senas_verdaderas(&mano([12, 12, 12, 3]))), ["duples"]); // 4 reyes = 40
     }
 }

@@ -6,7 +6,7 @@ El diseño completo está en [`docs/arquitectura.md`](docs/arquitectura.md).
 ## Reglas acordadas
 
 Vaca a 40 · orden de juego 31 > 32 > 40 > 37 > 36 > 35 > 34 > 33 · punto · reglamento de
-musarena (`docs/reglas.md` de su repo) · **con señas** (se añaden en el paso siguiente).
+musarena (`docs/reglas.md` de su repo) · **con señas** (ver tabla más abajo).
 Uso previsto: primero la máquina como **rival** (sirve para medir si aprende), después
 chivato/entrenador y por último compañero de una persona.
 
@@ -18,9 +18,9 @@ chivato/entrenador y por último compañero de una persona.
 | Test diferencial contra musarena | ✅ 23.000 partidas (mejor de 3 y de 5), 0 discrepancias |
 | Test de mutación (el diferencial detecta fallos de reglas) | ✅ 3/3 mutantes detectados |
 | `musai/tables/mus_tables.py` 330 clases de mano + equity por asiento | ✅ |
-| `engine/src/obs.rs` observación por jugador ("los ojos") | ✅ 213 floats + historial en tokens |
-| Test de no-fuga de información oculta | ✅ >50.000 comprobaciones; 2/2 fugas provocadas detectadas |
-| Señas tradicionales en la mesa | ⏭️ siguiente |
+| `engine/src/obs.rs` observación por jugador ("los ojos") | ✅ 234 floats + historial en tokens |
+| Test de no-fuga de información oculta | ✅ >50.000 comprobaciones; 3/3 fugas provocadas detectadas |
+| Señas tradicionales (11) con intercepción rival | ✅ |
 | Baseline heurístico B1, evaluación duplicada | ⏭️ |
 | Abstracción de apuestas para RL | ⏭️ |
 
@@ -69,9 +69,11 @@ python musai/tables/mus_tables.py --samples 20000         # regenera las tablas
 ```python
 import mus_engine as me
 
-s = me.MusState(mejor_de=3, seed=42)          # primera mano ya repartida (mano corrida)
+s = me.MusState(mejor_de=3, seed=42)          # primera mano ya repartida (mano corrida), con señas
+s = me.MusState(3, seed=42, senas=False)      # sin señas (idéntico a musarena)
+s = me.MusState(3, seed=42, p_pillar=0.3)     # prob. de que cada rival pille una seña
 while not s.is_terminal:
-    a = s.legal_actions()[0]                  # ids 0..98 (ver tabla en engine/src/state.rs)
+    a = s.legal_actions()[0]                  # ids 0..110 (ver tabla más abajo)
     s.apply(a)
 print(s.ganador, s.vacas, s.ultima_mano_cobros)
 
@@ -83,8 +85,8 @@ s.force_deal(hands); s.force_draws(cards)   # inyectar azar (tests, posiciones p
 me.bench_random(10000, seed=0)              # (manos, decisiones, segundos)
 
 o = s.observation(seat)   # lo que ve ese asiento, nada más
-o["flat"]        # me.OBS_DIM (213) floats en [0, 1]; bloques en me.OBS_LAYOUT
-o["tokens"]      # me.MAX_TOKENS (64) × me.TOKEN_DIM (23): historial público de la mano
+o["flat"]        # me.OBS_DIM (234) floats en [0, 1]; bloques en me.OBS_LAYOUT
+o["tokens"]      # me.MAX_TOKENS (64) × me.TOKEN_DIM (35): historial que ha visto en la mano
 o["n_tokens"]    # tokens reales (el resto es relleno)
 o["hand_class"]  # 0..329, para una capa de embedding
 ```
@@ -103,15 +105,36 @@ Todo va desde el punto de vista del jugador, con asientos relativos
 | posicion | 10 | quién es mano, mano corrida, de quién es el turno |
 | marcador | 20 | tantos propios y rivales, tramos de 5, lo que falta |
 | vacas | 7 | vacas de cada pareja, mejor de 3 o de 5 |
-| fase | 14 | mus/descarte/lance/fin, lance actual, ronda de mus |
+| fase | 15 | señas/mus/descarte/lance/fin, lance actual, ronda de mus |
 | descartes_publicos | 20 | **cuántas** cartas pidió cada jugador en cada ronda |
 | declaraciones | 10 | pares y juego sí/no de cada jugador |
 | resultados_lances | 45 | cómo se cerró cada lance: en paso, querido, no querido, sin apuesta |
 | apuesta_vigente | 9 | tantos, deje, quién apuesta, órdago, quién falta por hablar |
-| senas | 24 | reservado para las señas (hoy a cero) |
+| senas | 44 | señas vistas en la ronda actual: 4 asientos × 11 señas |
 
-Nunca entra: cartas de los otros tres, el mazo, el generador aleatorio ni **qué** cartas
-se descartó cada uno. Lo garantiza `obs_no_filtra_informacion_oculta`.
+Nunca entra: cartas de los otros tres, el mazo, el generador aleatorio, **qué** cartas
+se descartó cada uno, ni las señas rivales que no ha pillado. Lo garantiza
+`obs_no_filtra_informacion_oculta`.
+
+### Señas
+
+Tras cada reparto y cada ronda de descartes, desde la mano, cada jugador puede hacer **una
+seña verdadera** de su mano o ninguna. El compañero siempre la ve; cada rival la pilla con
+probabilidad `p_pillar` (0,2 por defecto). Quien no la pilla no sabe ni que hubo seña.
+
+| k | Seña | Gesto | Cuándo es verdad |
+|---|---|---|---|
+| 0 | dos reyes | morderse el labio inferior | exactamente 2 reyes |
+| 1 | tres reyes | morderse el labio inferior de lado | exactamente 3 reyes |
+| 2 | dos ases | punta de la lengua de frente | exactamente 2 ases |
+| 3 | tres ases | punta de la lengua de lado | exactamente 3 ases |
+| 4 | medias | torcer los labios cerrados | un trío |
+| 5 | duples | levantar las cejas | dos parejas o cuatro iguales |
+| 6 | 31 | guiñar un ojo | juego de 31 |
+| 7 | 30 | alzar ambos hombros | punto de 30 |
+| 8 | 29 | alzar un hombro | punto de 29 |
+| 9 | ciego | cerrar ambos ojos | sin pares, sin juego y punto ≤ 28 |
+| 10 | solomillo | beso sin sonido | tres reyes y un as |
 
 ### Codificación de acciones
 
@@ -123,6 +146,8 @@ se descartó cada uno. Lo garantiza `obs_no_filtra_informacion_oculta`.
 | 18..56 | Envido N (N = 2..40), id = 16 + N |
 | 57..95 | Reenvido N (N = 2..40), id = 55 + N |
 | 96 / 97 / 98 | Órdago / Quiero / No quiero |
+| 99 | Sin seña |
+| 100..110 | Seña k (ver tabla de señas), id = 100 + k |
 
 El motor admite siempre el reglamento completo; la abstracción de apuestas para RL
 (envidos {2, 5, 10}, subidas {+2, +5, +10}) se aplicará como un filtro sobre esta máscara.
