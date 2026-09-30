@@ -3,7 +3,14 @@
 IA de Mus (4 jugadores, 2v2, 8 reyes) basada en self-play con regularización hacia el equilibrio.
 El diseño completo está en [`docs/arquitectura.md`](docs/arquitectura.md).
 
-## Estado actual (fase F0 · motor)
+## Reglas acordadas
+
+Vaca a 40 · orden de juego 31 > 32 > 40 > 37 > 36 > 35 > 34 > 33 · punto · reglamento de
+musarena (`docs/reglas.md` de su repo) · **con señas** (se añaden en el paso siguiente).
+Uso previsto: primero la máquina como **rival** (sirve para medir si aprende), después
+chivato/entrenador y por último compañero de una persona.
+
+## Estado actual
 
 | Pieza | Estado |
 |---|---|
@@ -11,11 +18,15 @@ El diseño completo está en [`docs/arquitectura.md`](docs/arquitectura.md).
 | Test diferencial contra musarena | ✅ 23.000 partidas (mejor de 3 y de 5), 0 discrepancias |
 | Test de mutación (el diferencial detecta fallos de reglas) | ✅ 3/3 mutantes detectados |
 | `musai/tables/mus_tables.py` 330 clases de mano + equity por asiento | ✅ |
-| Codificador de observaciones, abstracción de apuestas | ⏭️ siguiente |
+| `engine/src/obs.rs` observación por jugador ("los ojos") | ✅ 213 floats + historial en tokens |
+| Test de no-fuga de información oculta | ✅ >50.000 comprobaciones; 2/2 fugas provocadas detectadas |
+| Señas tradicionales en la mesa | ⏭️ siguiente |
 | Baseline heurístico B1, evaluación duplicada | ⏭️ |
+| Abstracción de apuestas para RL | ⏭️ |
 
 Throughput medido (política aleatoria sesgada): **~1.000.000 manos/s (~13 M decisiones/s)** con
-el binario Rust en 2 núcleos; ~540.000 manos/s en un solo hilo con `bench_random` desde Python.
+el binario Rust en 2 núcleos; ~540.000 manos/s en un solo hilo con `bench_random` desde Python;
+**~1,7 M decisiones/s calculando además la observación** del jugador en turno (1 hilo).
 (Las llamadas paso a paso desde Python serán más lentas; el trainer usará una API por lotes.)
 
 ## Estructura
@@ -26,6 +37,7 @@ mus-ai/
     src/cards.rs          40 cartas físicas, rango y valor a 8 reyes, orden de la mano
     src/hands.rs          claves de grande/chica/pares/juego/punto, ganador, 330 clases de mano
     src/state.rs          reglas completas, acciones (99 ids), máscara legal u128, azar forzado
+    src/obs.rs            observación por jugador + test de no-fuga
     src/lib.rs            bindings Python
     src/bin/bench.rs      benchmark multihilo
   musai/tables/           tablas combinatorias (mus_tables.py)
@@ -69,7 +81,37 @@ s.legal_mask()      # lista de 99 booleanos para enmascarar logits
 s.clone()           # copia barata para búsqueda / rollouts
 s.force_deal(hands); s.force_draws(cards)   # inyectar azar (tests, posiciones preparadas)
 me.bench_random(10000, seed=0)              # (manos, decisiones, segundos)
+
+o = s.observation(seat)   # lo que ve ese asiento, nada más
+o["flat"]        # me.OBS_DIM (213) floats en [0, 1]; bloques en me.OBS_LAYOUT
+o["tokens"]      # me.MAX_TOKENS (64) × me.TOKEN_DIM (23): historial público de la mano
+o["n_tokens"]    # tokens reales (el resto es relleno)
+o["hand_class"]  # 0..329, para una capa de embedding
 ```
+
+### Observación
+
+Todo va desde el punto de vista del jugador, con asientos relativos
+(0 = yo, 1 = rival de mi derecha, 2 = compañero, 3 = otro rival).
+
+| Bloque | Tamaño | Contenido |
+|---|---|---|
+| mano_conteo_rangos | 8 | cuántas cartas de cada rango (A,4,5,6,7,S,C,R) |
+| mano_rango_por_posicion | 32 | rango de la carta en cada posición (para saber qué tira cada descarte) |
+| mano_tipo_pares | 4 | nada / par / medias / duples |
+| mano_juego | 10 | tiene juego, cuál (31…33), valor del punto |
+| posicion | 10 | quién es mano, mano corrida, de quién es el turno |
+| marcador | 20 | tantos propios y rivales, tramos de 5, lo que falta |
+| vacas | 7 | vacas de cada pareja, mejor de 3 o de 5 |
+| fase | 14 | mus/descarte/lance/fin, lance actual, ronda de mus |
+| descartes_publicos | 20 | **cuántas** cartas pidió cada jugador en cada ronda |
+| declaraciones | 10 | pares y juego sí/no de cada jugador |
+| resultados_lances | 45 | cómo se cerró cada lance: en paso, querido, no querido, sin apuesta |
+| apuesta_vigente | 9 | tantos, deje, quién apuesta, órdago, quién falta por hablar |
+| senas | 24 | reservado para las señas (hoy a cero) |
+
+Nunca entra: cartas de los otros tres, el mazo, el generador aleatorio ni **qué** cartas
+se descartó cada uno. Lo garantiza `obs_no_filtra_informacion_oculta`.
 
 ### Codificación de acciones
 
@@ -85,5 +127,5 @@ me.bench_random(10000, seed=0)              # (manos, decisiones, segundos)
 El motor admite siempre el reglamento completo; la abstracción de apuestas para RL
 (envidos {2, 5, 10}, subidas {+2, +5, +10}) se aplicará como un filtro sobre esta máscara.
 
-> ⚠️ El id de un descarte revela posiciones de la mano ordenada. El codificador de
-> observaciones solo debe mostrar a los demás **cuántas** cartas se descartó cada jugador.
+> ⚠️ El id de un descarte revela posiciones de la mano ordenada. Por eso la observación
+> (`obs.rs`) solo muestra a los demás **cuántas** cartas se descartó cada jugador.

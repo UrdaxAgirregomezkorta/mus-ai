@@ -398,6 +398,46 @@ impl MusState {
         self.fase == Fase::Fin
     }
 
+    /// Copia en la que se ha cambiado al azar **todo lo que `seat` no puede ver**: las manos
+    /// de los otros tres, el mazo y los descartes, el generador aleatorio y qué cartas
+    /// concretas tiró cada uno (se conserva cuántas). No respeta las declaraciones públicas,
+    /// así que el estado resultante no es jugable: sirve para tests de no-fuga.
+    #[doc(hidden)]
+    pub fn scramble_hidden_unchecked(&self, seat: u8, rng: &mut Rng) -> MusState {
+        let mut t = self.clone();
+        let mine = self.cartas[seat as usize];
+        let mut pool: Vec<Card> = (0..N_CARDS as u8).filter(|c| !mine.contains(c)).collect();
+        rng.shuffle(&mut pool);
+        let mut k = 0;
+        for s in 0..4 {
+            if s == seat as usize {
+                continue;
+            }
+            let mut h = [pool[k], pool[k + 1], pool[k + 2], pool[k + 3]];
+            k += 4;
+            sort_hand(&mut h);
+            t.cartas[s] = h;
+        }
+        let rest = &pool[k..];
+        let n_mazo = self.deck.n_mazo as usize;
+        t.deck.mazo[..n_mazo].copy_from_slice(&rest[..n_mazo]);
+        let n_desc = self.deck.n_desc as usize;
+        t.deck.desc[..n_desc].copy_from_slice(&rest[n_mazo..n_mazo + n_desc]);
+        t.rng = Rng::new(rng.next_u64());
+        t.forced_deal = None;
+        t.forced_draws.clear();
+        for e in t.hist.iter_mut() {
+            if e.seat != seat {
+                if let Some(Action::Descarte(m)) = Action::from_id(e.action) {
+                    let n = m.count_ones();
+                    let masks: Vec<u8> = (1..16u8).filter(|x| x.count_ones() == n).collect();
+                    e.action = Action::Descarte(masks[rng.below(masks.len() as u32) as usize]).id();
+                }
+            }
+        }
+        t
+    }
+
     #[inline]
     fn orden(&self) -> Seats {
         let mut o = Seats::default();

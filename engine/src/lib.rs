@@ -2,6 +2,7 @@
 
 pub mod cards;
 pub mod hands;
+pub mod obs;
 pub mod rng;
 pub mod state;
 
@@ -11,9 +12,11 @@ pub use state::{Action, Fase, MusState, NUM_ACTIONS};
 mod py {
     use crate::cards::{card_name as rs_card_name, Hand};
     use crate::hands::hand_class;
+    use crate::obs;
     use crate::state::{self, Action, MusState, NUM_ACTIONS};
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
+    use pyo3::types::PyDict;
     use std::time::Instant;
 
     fn to_deal(hands: Vec<Vec<u8>>) -> PyResult<[Hand; 4]> {
@@ -80,6 +83,22 @@ mod py {
 
         fn hand_class(&self, seat: usize) -> u16 {
             hand_class(&self.inner.cartas[seat])
+        }
+
+        /// Lo que ve el asiento `seat`: dict con `flat` (OBS_DIM floats), `tokens`
+        /// (MAX_TOKENS listas de TOKEN_DIM floats), `n_tokens` y `hand_class`.
+        fn observation<'py>(&self, py: Python<'py>, seat: u8) -> PyResult<Bound<'py, PyDict>> {
+            if seat > 3 {
+                return Err(PyValueError::new_err("seat debe estar en 0..4"));
+            }
+            let o = obs::encode(&self.inner, seat);
+            let d = PyDict::new(py);
+            d.set_item("flat", o.flat)?;
+            let toks: Vec<Vec<f32>> = o.tokens.chunks(obs::TOKEN_DIM).map(|c| c.to_vec()).collect();
+            d.set_item("tokens", toks)?;
+            d.set_item("n_tokens", o.n_tokens)?;
+            d.set_item("hand_class", o.hand_class)?;
+            Ok(d)
         }
 
         #[getter]
@@ -192,6 +211,10 @@ mod py {
         m.add_function(wrap_pyfunction!(card_name, m)?)?;
         m.add_function(wrap_pyfunction!(bench_random, m)?)?;
         m.add("NUM_ACTIONS", NUM_ACTIONS)?;
+        m.add("OBS_DIM", obs::OBS_DIM)?;
+        m.add("MAX_TOKENS", obs::MAX_TOKENS)?;
+        m.add("TOKEN_DIM", obs::TOKEN_DIM)?;
+        m.add("OBS_LAYOUT", obs::OBS_LAYOUT.to_vec())?;
         Ok(())
     }
 }

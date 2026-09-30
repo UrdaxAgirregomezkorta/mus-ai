@@ -1,6 +1,12 @@
 # Arquitectura técnica · IA de Mus a nivel maestro
 
-*Mus de 4 jugadores (2v2), 8 reyes / 8 ases, vaca a 40. Versión 0.1 — 30/09/2026.*
+*Mus de 4 jugadores (2v2), 8 reyes / 8 ases, vaca a 40. Versión 0.2 — 30/09/2026.*
+
+## Decisiones confirmadas (30/09/2026)
+- Reglas: vaca a 40, orden de juego 31 > 32 > 40 > 37…33, punto, reglamento de musarena.
+- **Se juega con señas** (vocabulario tradicional fijo; los rivales pueden pillarlas).
+- Uso: primero la máquina como **rival** (métrica objetiva de progreso); después chivato y
+  entrenador (mismo cerebro); compañero de una persona al final.
 
 ## Resumen de decisiones
 
@@ -95,8 +101,11 @@ aleatorios para aprender los finales y el órdago.
 - Rivales externos: bots de musarena, heurístico B1, humanos.
 
 ## 6. Próximos pasos
-1. Codificador de observaciones en Rust (tensor por asiento + tokens de historial), con test de no-fuga
-   de información privada.
-2. Filtro de abstracción de apuestas sobre la máscara de 99 acciones.
+1. ✅ Codificador de observaciones en Rust (`engine/src/obs.rs`): 213 floats + 64 tokens × 23,
+   con test de no-fuga (>50.000 comprobaciones; detecta fugas provocadas).
+2. Señas tradicionales en la mesa: acción de seña, canal al compañero, intercepción rival con
+   probabilidad *p*; rellenar el bloque `senas` de la observación.
 3. Baseline B1 con `equity_seat.csv` y evaluación duplicada contra B0.
-4. Variante "mus a 2 reducido" como juego de OpenSpiel para la fase F2.
+4. Filtro de abstracción de apuestas sobre la máscara de 99 acciones.
+5. Variante "mus a 2 reducido" como juego de OpenSpiel para la fase F2.
+6. (Mejora menor) añadir a la observación las cartas que yo mismo he tirado en la mano.
