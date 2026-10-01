@@ -75,6 +75,28 @@ pub fn rl_legal_mask(s: &MusState) -> u64 {
     out
 }
 
+/// Acción RL legal más parecida a una acción del motor (para imitar a un bot que envida o
+/// sube cantidades fuera de la rejilla): misma acción si está; si no, el envite/subida legal de
+/// la rejilla más cercano por debajo (o el más pequeño); en último caso, quiero.
+pub fn nearest_rl(s: &MusState, id: u16) -> usize {
+    let mask = rl_legal_mask(s);
+    let legal = |a: usize| mask & (1 << a) != 0;
+    if let Some(a) = engine_to_rl(id) {
+        if legal(a) {
+            return a;
+        }
+    }
+    let pick = |base: usize, vals: &[u8], n: u8| -> Option<usize> {
+        let below = (0..vals.len()).rev().find(|&k| vals[k] <= n && legal(base + k));
+        below.or_else(|| (0..vals.len()).find(|&k| legal(base + k))).map(|k| base + k)
+    };
+    match Action::from_id(id) {
+        Some(Action::Envido(n)) => pick(18, &ENVIDOS_RL, n).unwrap_or(17),
+        Some(Action::Reenvido(n)) => pick(26, &REENVIDOS_RL, n).unwrap_or(31),
+        _ => (0..RL_NUM_ACTIONS).find(|&a| legal(a)).expect("sin acciones legales"),
+    }
+}
+
 pub fn rl_action_name(a: usize) -> String {
     Action::from_id(RL_TO_ENGINE[a]).map(|x| x.name()).unwrap_or_default()
 }
@@ -82,6 +104,7 @@ pub fn rl_action_name(a: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bots::Bot;
     use crate::rng::Rng;
 
     #[test]
@@ -107,6 +130,8 @@ mod tests {
                         assert!(s.legal_mask() & (1u128 << rl_to_engine(a)) != 0);
                     }
                 }
+                let teacher = crate::bots::HeuristicBot::new(g, true).act(&s);
+                assert!(rl & (1 << nearest_rl(&s, teacher)) != 0);
                 if let Some(ap) = &s.apuesta {
                     if ap.apostadora.is_some() {
                         assert!(rl & (1 << 31) != 0 && rl & (1 << 32) != 0);

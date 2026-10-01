@@ -24,7 +24,10 @@ chivato/entrenador y por último compañero de una persona.
 | Rival de referencia B1 (`engine/src/bots.rs`) | ✅ gana al aleatorio el 93,7 %; no hace trampas (test) |
 | Evaluación duplicada en Rust y en Python | ✅ mismas cartas por silla, equipos cambiados, IC 95 % |
 | Espacio de acciones para aprender (`engine/src/rl.rs`, 45 acciones) | ✅ |
-| Red neuronal y primer entrenamiento | ⏭️ siguiente |
+| Entorno por lotes para entrenar (`engine/src/vecenv.rs`) | ✅ ~150.000 decisiones/s desde Python |
+| Red neuronal (`musai/agent/net.py`, 0,31 M parámetros) | ✅ |
+| Entrenador: imitación + PPO con imán (`musai/train/ppo.py`) | ✅ checkpoints y reanudación |
+| Primer entrenamiento de prueba (2 núcleos, 75 min) | ✅ **54,9 % ± 1,2 contra el heurístico** (`modelos/prueba2_it90.pt`) |
 
 ### Resultados de referencia (evaluación duplicada, con señas, p_pillar = 0,2)
 
@@ -37,6 +40,7 @@ chivato/entrenador y por último compañero de una persona.
 
 La última fila mide el valor de las señas para B1. El listón para la red: ganar a
 `heuristico` con claridad en duplicado (p. ej. > 55 % con IC que no toque el 50 %).
+Primera red entrenada: 54,9 % ± 1,2 (ver `docs/entrenamientos.md`).
 
 Throughput medido (política aleatoria sesgada): **~1.000.000 manos/s (~13 M decisiones/s)** con
 el binario Rust en 2 núcleos; ~540.000 manos/s en un solo hilo con `bench_random` desde Python;
@@ -55,19 +59,25 @@ mus-ai/
     src/bots.rs           B0 aleatorio y B1 heurístico (tablas por clase, posición y seña del compañero)
     src/eval.rs           evaluación duplicada multihilo
     src/rl.rs             espacio de 45 acciones para el aprendizaje
+    src/vecenv.rs         n partidas en paralelo para entrenar (rivales, recompensas, evaluación)
     src/lib.rs            bindings Python
     src/bin/bench.rs      benchmark multihilo
   musai/tables/           tablas combinatorias (mus_tables.py)
   musai/eval/             evaluación duplicada para jugadores en Python (la red)
-  tests/                  test diferencial contra musarena
+  musai/agent/            la red neuronal (net.py) y utilidades para decidir (policy.py)
+  musai/train/            entrenador (ppo.py) y evaluación de checkpoints (evaluate.py)
+  tests/                  diferencial contra musarena, observación, bots, entrenador
   docs/arquitectura.md    propuesta técnica completa
+  docs/instalacion_windows.md   instalación en el portátil y en el PC de entrenamiento
+  docs/entrenamientos.md  resultados de los entrenamientos
+  modelos/                cerebros entrenados (solo pesos)
 ```
 
 ## Puesta en marcha
 
 ```bash
-# Requisitos: Rust estable, Python ≥ 3.9
-pip install maturin pytest
+# Requisitos: Rust estable, Python ≥ 3.9   (Windows: ver docs/instalacion_windows.md)
+pip install -r requirements.txt
 git clone https://github.com/mus-cunef/mus musarena_ref && pip install -e musarena_ref
 
 cd engine
@@ -81,6 +91,22 @@ pytest tests -q                                           # diferencial rápido 
 python tests/test_diff_musarena.py --games 20000          # batería larga
 python musai/tables/mus_tables.py --samples 20000         # regenera las tablas
 ```
+
+## Entrenar
+
+```bash
+# desde cero: 30 iteraciones imitando al heurístico y después PPO
+python -m musai.train.ppo --out runs/a --bc-iters 30 --hours 2
+# seguir donde se quedó
+python -m musai.train.ppo --out runs/a --resume runs/a/ultimo.pt --hours 8
+# medir un checkpoint (duplicado, 1000 parejas = 2000 partidas)
+python -m musai.train.evaluate runs/a/ultimo.pt --rival heuristico --parejas 1000
+```
+
+Opciones útiles: `--envs` (partidas en paralelo), `--threads` (hilos de CPU),
+`--pool "self:0.5,heuristico:0.35,aleatorio:0.15"` (rivales), `--kl-coef` y `--magnet-every`
+(regularización hacia el imán), `--eval-every`/`--eval-pairs`. `log.csv` guarda una fila por
+iteración con las evaluaciones.
 
 ## API Python
 

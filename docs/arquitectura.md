@@ -115,8 +115,11 @@ aleatorios para aprender los finales y el órdago.
    trampa provocada).
 4. ✅ Espacio de acciones para aprender (45 acciones, rejilla amplia de envites; test de que
    siempre hay acción legal y de que se puede responder a cualquier apuesta).
-5. Variante "mus a 2 reducido" como juego de OpenSpiel para la fase F2.
-6. (Mejora menor) añadir a la observación las cartas que yo mismo he tirado en la mano.
+5. ✅ Entrenamiento: entorno por lotes en Rust (`vecenv.rs`), red de 0,31 M parámetros
+   (`musai/agent/net.py`), entrenador PPO + imán con arranque por imitación (`musai/train/ppo.py`).
+   Resultados en `docs/entrenamientos.md`.
+6. Variante "mus a 2 reducido" como juego de OpenSpiel para la fase F2 (validación teórica).
+7. (Mejora menor) añadir a la observación las cartas que yo mismo he tirado en la mano.
 
 ## 7. Dónde entrenar (decisión provisional, 01/10/2026)
 - **Principal: el ordenador del usuario.** Gratis y sin límite de horas; el trabajo es sobre todo
@@ -126,3 +129,18 @@ aleatorios para aprender los finales y el órdago.
   fuentes de 2026) y Google Colab gratis (GPU no garantizada, sesiones de hasta 12 h). Útiles para
   pruebas y entrenamientos cortos; el trainer debe **guardar y reanudar desde checkpoints**.
 - Para semanas de entrenamiento continuo, la nube gratuita no basta por sus cortes y cuotas.
+
+## 8. Decisiones de entrenamiento (01/10/2026)
+- **Recompensa**: por mano, Δ(diferencia de tantos)/40; en la mano que cierra una vaca,
+  ±1 − (diferencia previa)/40. Suma exacta por vaca: ±1 (moldeado que no cambia el óptimo).
+- **Crítico oráculo**: el valor ve las clases de mano de los otros tres asientos (solo al entrenar).
+- **Arranque por imitación del heurístico** (`--bc-iters`, con 25 % de jugadas propias estilo
+  DAgger). Motivo: desde cero, con la red casi aleatoria las partidas se deciden por órdagos al
+  azar (≈ 11 decisiones por asiento y partida) y la señal es tan ruidosa que tras 600.000
+  decisiones apenas pasaba del 3 % al 5 % contra el heurístico. Con imitación, en 9 minutos la red
+  acierta el 95 % de las jugadas del heurístico y juega a su nivel; el PPO mejora desde ahí. El
+  imán inicial del PPO es esa red imitadora.
+- **PPO**: lr 5e-4, 4 épocas, minilotes de 1024, recorte de gradiente 5 (con 0,5 el crítico se
+  comía el paso y la política no se movía: KL por actualización ≈ 0,001), ventajas normalizadas
+  sobre todo el lote (por minilote producía NaN con minilotes de 1 elemento), KL al imán 0,05,
+  imán renovado cada 25 iteraciones.

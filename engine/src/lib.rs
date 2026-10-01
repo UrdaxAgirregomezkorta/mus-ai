@@ -8,6 +8,7 @@ pub mod obs;
 pub mod rl;
 pub mod rng;
 pub mod state;
+pub mod vecenv;
 
 pub use state::{Action, Fase, MusState, NUM_ACTIONS};
 
@@ -16,7 +17,8 @@ mod py {
     use crate::cards::{card_name as rs_card_name, Hand};
     use crate::hands::hand_class;
     use crate::obs;
-    use crate::{bots, eval, rl};
+    use crate::{bots, eval, rl, vecenv};
+    use pyo3::types::PyBytes;
     use crate::hands::SENAS;
     use crate::state::{self, Action, Config, MusState, NUM_ACTIONS};
     use pyo3::exceptions::PyValueError;
@@ -277,8 +279,80 @@ mod py {
         Ok(d)
     }
 
+    /// Entorno por lotes para entrenar (ver engine/src/vecenv.rs).
+    #[pyclass(name = "VecEnv", module = "mus_engine", unsendable)]
+    pub struct PyVecEnv {
+        inner: vecenv::VecEnv,
+    }
+
+    fn bytes_f32<'py>(py: Python<'py>, v: &[f32]) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 4) })
+    }
+    fn bytes_i64<'py>(py: Python<'py>, v: &[i64]) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 8) })
+    }
+
+    fn batch_dict<'py>(py: Python<'py>, b: vecenv::Batch) -> PyResult<Bound<'py, PyDict>> {
+        let d = PyDict::new(py);
+        d.set_item("obs", bytes_f32(py, &b.obs))?;
+        d.set_item("tokens", bytes_f32(py, &b.tokens))?;
+        d.set_item("ntok", bytes_i64(py, &b.ntok))?;
+        d.set_item("hand", bytes_i64(py, &b.hand))?;
+        d.set_item("oracle", bytes_i64(py, &b.oracle))?;
+        d.set_item("mask", PyBytes::new(py, &b.mask))?;
+        d.set_item("seat", bytes_i64(py, &b.seat))?;
+        d.set_item("reward_prev", bytes_f32(py, &b.reward_prev))?;
+        d.set_item("done", PyBytes::new(py, &b.done))?;
+        d.set_item("final_rew", bytes_f32(py, &b.final_rew))?;
+        d.set_item("winner", bytes_i64(py, &b.winner))?;
+        d.set_item("learner_team", bytes_i64(py, &b.learner_team))?;
+        d.set_item("active", PyBytes::new(py, &b.active))?;
+        d.set_item("teacher", bytes_i64(py, &b.teacher))?;
+        Ok(d)
+    }
+
+    #[pymethods]
+    impl PyVecEnv {
+        /// `pool`: lista de (rival, peso); "self" = self-play.
+        #[new]
+        #[pyo3(signature = (n, pool=vec![("self".to_string(), 1.0)], seed=0, mejor_de=3, senas=true, p_pillar=0.2))]
+        fn new(n: usize, pool: Vec<(String, f32)>, seed: u64, mejor_de: u8, senas: bool, p_pillar: f32) -> PyResult<Self> {
+            let cfg = Config { mejor_de, senas, p_pillar };
+            vecenv::VecEnv::new(n, cfg, pool, seed).map(|inner| PyVecEnv { inner }).map_err(PyValueError::new_err)
+        }
+
+        fn __len__(&self) -> usize {
+            self.inner.len()
+        }
+
+        fn reset<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+            let b = self.inner.reset();
+            batch_dict(py, b)
+        }
+
+        fn step<'py>(&mut self, py: Python<'py>, actions: Vec<i64>) -> PyResult<Bound<'py, PyDict>> {
+            let b = self.inner.step(&actions).map_err(PyValueError::new_err)?;
+            batch_dict(py, b)
+        }
+
+        fn reset_eval(&mut self, seeds: Vec<u64>, teams: Vec<u8>, opponent: &str) -> PyResult<()> {
+            self.inner.reset_eval(&seeds, &teams, opponent).map_err(PyValueError::new_err)
+        }
+
+        /// Calcula en cada estado la acción que haría el heurístico (clave "teacher").
+        #[pyo3(signature = (on=true, seed=0))]
+        fn set_teacher(&mut self, on: bool, seed: u64) {
+            self.inner.set_teacher(on, seed);
+        }
+
+        fn eval_results(&self) -> Vec<(i64, i64)> {
+            self.inner.eval_results()
+        }
+    }
+
     #[pymodule]
     fn mus_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add_class::<PyVecEnv>()?;
         m.add_function(wrap_pyfunction!(bot_action, m)?)?;
         m.add_function(wrap_pyfunction!(duplicate_match, m)?)?;
         m.add("BOT_NAMES", bots::BOT_NAMES.to_vec())?;
