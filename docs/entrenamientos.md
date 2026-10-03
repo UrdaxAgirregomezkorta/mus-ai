@@ -60,3 +60,18 @@ Máquina: contenedor en la nube con **2 núcleos de CPU, sin GPU**. Red de 0,31 
 Entrenamiento largo con más partidas en paralelo y GPU, con los nuevos valores por defecto. Para
 no quedarse en el nivel del heurístico, conviene dar más peso al self-play en el `--pool` a
 medida que mejore, y después pasar a la liga (fase F4).
+
+## Prueba 3 · velocidad en el PC del usuario (03/10/2026)
+
+Ryzen 5 5600X + RTX 3060, 5 actores × 64 partidas, lotes de 32.768 decisiones, 10 minutos
+(30 it. de imitación + 150 de PPO).
+
+| | Nube (prueba 2) | PC del usuario |
+|---|---|---|
+| Segundos por iteración | ~16 (16.000 decisiones) | ~3,3 (33.000 decisiones): jugar 1,1 s, aprender 2,4 s |
+| Decisiones en 10 min | ~0,6 M | **6,1 M** (unas 10 veces más) |
+| Contra el heurístico al final | — | **62,0 % ± 3,7** (it. 180, 600 partidas) |
+| Contra el aleatorio | — | 95,8 % ± 1,9 |
+
+Ahora la tarjeta gráfica es el cuello de botella (aprender > jugar). Pendiente: confirmar el
+62 % con 2.000 partidas (`evaluate --parejas 1000`).
