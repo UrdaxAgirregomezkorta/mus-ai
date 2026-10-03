@@ -24,17 +24,23 @@ Abre una terminal nueva (PowerShell) y comprueba: `git --version`, `python --ver
 ## 2. El proyecto
 
 ```powershell
-# Descomprime mus-ai.zip (o git clone de tu repositorio) y entra en la carpeta
-cd mus-ai
+# Una sola vez por ordenador: permitir que PowerShell active entornos de Python
+# (responde S cuando pregunte)
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+
+# Descomprime mus-ai.zip. Ojo: Windows suele crear mus-ai\mus-ai. Entra en la carpeta
+# que contiene README.md, engine, musai y tests:
+cd "$HOME\Downloads\mus-ai\mus-ai"
 python -m venv .venv
-.venv\Scripts\activate          # verás (.venv) al principio de la línea
-pip install numpy maturin pytest
+.venv\Scripts\Activate.ps1      # verás (.venv) al principio de la línea
+pip install numpy maturin pytest psutil
 ```
 
 **PyTorch**
 - Portátil (sin NVIDIA): `pip install torch`
-- PC con NVIDIA: entra en <https://pytorch.org/get-started/locally/>, elige
-  *Windows · Pip · Python · CUDA (la más reciente)* y copia el comando que te da.
+- PC con NVIDIA: `pip install torch --index-url https://download.pytorch.org/whl/cu128`
+  (si dice que no encuentra versión, entra en <https://pytorch.org/get-started/locally/>, elige
+  *Windows · Pip · Python · CUDA* y copia el comando que te da).
 
 **Motor del Mus**
 ```powershell
