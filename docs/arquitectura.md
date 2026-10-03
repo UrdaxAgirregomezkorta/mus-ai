@@ -146,7 +146,8 @@ aleatorios para aprender los finales y el órdago.
   imán renovado cada 25 iteraciones.
 
 ## 9. Escalado al PC de entrenamiento (03/10/2026)
-- Máquina de entrenamiento: PC del usuario con **RTX 3060**; desarrollo en el portátil.
+- Máquina de entrenamiento: PC del usuario con **Ryzen 5 5600X (6 núcleos / 12 hilos) y RTX 3060**;
+  desarrollo en el portátil. Configuración inicial: 5 actores × 64 partidas, lotes de 32.768 decisiones.
 - Medido en la prueba 2 (2 núcleos, sin GPU): por iteración, ~1 s jugando y ~13 s aprendiendo.
   Con GPU, aprender se acelera mucho y pasa a frenar el jugar. Por eso:
   - `rollout.py`: **procesos actores** (spawn, válido en Windows) con copia de la red en CPU, que

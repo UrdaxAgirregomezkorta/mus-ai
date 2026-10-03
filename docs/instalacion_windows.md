@@ -2,11 +2,11 @@
 
 Dos ordenadores, dos papeles:
 
-| | Portátil (i5-1135G7, 8 GB, Iris Xe) | PC potente (RTX 3060) |
+| | Portátil (i5-1135G7, 8 GB, Iris Xe) | PC potente (Ryzen 5 5600X, RTX 3060) |
 |---|---|---|
 | Para qué | Programar, tests, pruebas de minutos | Entrenamientos de horas o días |
 | Tarjeta gráfica | No sirve para PyTorch: se usa el procesador | NVIDIA → PyTorch con CUDA |
-| Quién juega las partidas | El proceso principal (`--actores 0`, automático sin GPU) | Varios procesos "actores" (automático: núcleos − 1, máx. 8) |
+| Quién juega las partidas | El proceso principal (`--actores 0`, automático sin GPU) | 5 procesos "actores" (6 núcleos − 1 para el proceso que usa la tarjeta) |
 | Ajustes | `--envs 32 --threads 4` | ver el comando de la sección 3 |
 
 > El portátil tenía solo ~340 MB de memoria libre. Antes de entrenar en él, cierra el navegador y
@@ -57,9 +57,13 @@ python -c "import torch; print('GPU:', torch.cuda.is_available())"
 # prueba corta (portátil): 10 iteraciones imitando al heurístico y luego PPO
 python -m musai.train.ppo --out runs\prueba --bc-iters 10 --minutes 15 --envs 32 --threads 4
 
-# entrenamiento largo (PC con RTX 3060); Ctrl+C termina la iteración, guarda y sale
-python -m musai.train.ppo --out runs\largo --bc-iters 30 --hours 12 --batch 32768
-python -m musai.train.ppo --out runs\largo --resume runs\largo\ultimo.pt --hours 12 --batch 32768
+# PC (Ryzen 5 5600X + RTX 3060)
+# 1) prueba de 10 minutos para ver la velocidad
+python -m musai.train.ppo --out runs\velocidad --bc-iters 30 --minutes 10 --batch 32768 --actores 5
+
+# 2) entrenamiento largo; Ctrl+C termina la iteración, guarda y sale
+python -m musai.train.ppo --out runs\largo --bc-iters 30 --hours 12 --batch 32768 --actores 5
+python -m musai.train.ppo --out runs\largo --resume runs\largo\ultimo.pt --hours 12 --batch 32768 --actores 5
 
 # medir la red contra el rival de referencia (1000 parejas = 2000 partidas)
 python -m musai.train.evaluate runs\largo\ultimo.pt --rival heuristico --parejas 1000
@@ -69,7 +73,8 @@ Al arrancar verás `dispositivo: cuda` (si pone `cpu`, PyTorch no ve la tarjeta:
 el comando de pytorch.org) y `actores: N`. Cada línea indica cuánto tarda en **jugar** y en
 **aprender**:
 - si "aprender" es mucho mayor que "jugar", la tarjeta va sobrada de trabajo: no pasa nada;
-- si "jugar" es mucho mayor, sube `--actores` (si tienes núcleos libres) o `--envs`.
+- si "jugar" es mucho mayor, prueba `--actores 8` (el 5600X tiene 12 hilos) o `--envs 128`, y
+  quédate con lo que dé más decisiones por segundo (`dec/s`).
 
 Cada entrenamiento deja en su carpeta:
 - `log.csv`: una fila por iteración (se abre con Excel); las columnas `eval_heur` y

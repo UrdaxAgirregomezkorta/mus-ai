@@ -1,7 +1,7 @@
 """Entrenamiento por self-play: PPO con regularización hacia un "imán" (estilo MMD / R-NaD).
 
 - Juegan `--envs` partidas en paralelo (VecEnv en Rust) en cada uno de `--actores` procesos
-  (por defecto, con GPU: núcleos − 1, máx. 8; sin GPU: 0 = todo en el proceso principal). Cada partida nueva elige rival del
+  (por defecto, con GPU: núcleos físicos − 1, máx. 8; sin GPU: 0 = todo en el proceso principal). Cada partida nueva elige rival del
   `--pool`: "self" (los 4 asientos son la red) o un bot de Rust (la red juega una pareja).
 - Las decisiones de cada asiento forman una cadena; cuando acaba la partida se calcula la
   ventaja (GAE) de cada cadena y pasa al lote de entrenamiento. Las partidas a medias siguen en
@@ -45,6 +45,18 @@ def to_device(arr: dict, device) -> dict:
     return {k: torch.from_numpy(v).to(device) for k, v in arr.items()}
 
 
+def physical_cores() -> int:
+    """Núcleos físicos (los hilos SMT apenas ayudan a los actores). Sin psutil, se asume SMT."""
+    try:
+        import psutil
+        n = psutil.cpu_count(logical=False)
+        if n:
+            return n
+    except ImportError:
+        pass
+    return max((os.cpu_count() or 2) // 2, 1)
+
+
 def parse_pool(s: str) -> list[tuple[str, float]]:
     out = []
     for part in s.split(","):
@@ -62,7 +74,7 @@ def main():
     ap.add_argument("--iters", type=int, default=None)
     ap.add_argument("--envs", type=int, default=64, help="partidas en paralelo por actor")
     ap.add_argument("--actores", type=int, default=-1,
-                    help="procesos que juegan en paralelo (-1 = auto, 0 = en el proceso principal)")
+                    help="procesos que juegan en paralelo (-1 = auto: núcleos físicos - 1 con GPU; 0 = en el proceso principal)")
     ap.add_argument("--batch", type=int, default=16384, help="decisiones por actualización")
     ap.add_argument("--minibatch", type=int, default=1024)
     ap.add_argument("--epochs", type=int, default=4)
@@ -130,7 +142,7 @@ def main():
     # --- quién juega las partidas ---------------------------------------------------------
     n_act = args.actores
     if n_act < 0:
-        n_act = min(max((os.cpu_count() or 2) - 1, 1), 8) if device == "cuda" else 0
+        n_act = min(max(physical_cores() - 1, 1), 8) if device == "cuda" else 0
     col_kw = dict(n_envs=args.envs, pool=parse_pool(args.pool), seed=args.seed * 7919 + start_iter,
                   senas=bool(args.senas), p_pillar=args.p_pillar, gamma=args.gamma, lam=args.lam)
     if n_act > 0:
