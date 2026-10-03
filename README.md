@@ -26,7 +26,8 @@ chivato/entrenador y por último compañero de una persona.
 | Espacio de acciones para aprender (`engine/src/rl.rs`, 45 acciones) | ✅ |
 | Entorno por lotes para entrenar (`engine/src/vecenv.rs`) | ✅ ~150.000 decisiones/s desde Python |
 | Red neuronal (`musai/agent/net.py`, 0,31 M parámetros) | ✅ |
-| Entrenador: imitación + PPO con imán (`musai/train/ppo.py`) | ✅ checkpoints y reanudación |
+| Entrenador: imitación + PPO con imán (`musai/train/ppo.py`) | ✅ checkpoints, reanudación, `mejor.pt` |
+| Partidas repartidas en procesos actores + aprendizaje en GPU (`musai/train/rollout.py`) | ✅ |
 | Primer entrenamiento de prueba (2 núcleos, 75 min) | ✅ **54,9 % ± 1,2 contra el heurístico** (`modelos/prueba2_it90.pt`) |
 
 ### Resultados de referencia (evaluación duplicada, con señas, p_pillar = 0,2)
@@ -65,7 +66,7 @@ mus-ai/
   musai/tables/           tablas combinatorias (mus_tables.py)
   musai/eval/             evaluación duplicada para jugadores en Python (la red)
   musai/agent/            la red neuronal (net.py) y utilidades para decidir (policy.py)
-  musai/train/            entrenador (ppo.py) y evaluación de checkpoints (evaluate.py)
+  musai/train/            entrenador (ppo.py), recogida y actores (rollout.py), evaluación (evaluate.py)
   tests/                  diferencial contra musarena, observación, bots, entrenador
   docs/arquitectura.md    propuesta técnica completa
   docs/instalacion_windows.md   instalación en el portátil y en el PC de entrenamiento
@@ -103,7 +104,9 @@ python -m musai.train.ppo --out runs/a --resume runs/a/ultimo.pt --hours 8
 python -m musai.train.evaluate runs/a/ultimo.pt --rival heuristico --parejas 1000
 ```
 
-Opciones útiles: `--envs` (partidas en paralelo), `--threads` (hilos de CPU),
+Opciones útiles: `--actores` (procesos que juegan en paralelo; por defecto, con GPU, núcleos − 1
+hasta 8, y sin GPU todo en el proceso principal), `--envs` (partidas en paralelo por actor),
+`--batch` (decisiones por actualización), `--threads` (hilos de CPU),
 `--pool "self:0.5,heuristico:0.35,aleatorio:0.15"` (rivales), `--kl-coef` y `--magnet-every`
 (regularización hacia el imán), `--eval-every`/`--eval-pairs`. `log.csv` guarda una fila por
 iteración con las evaluaciones.

@@ -144,3 +144,13 @@ aleatorios para aprender los finales y el órdago.
   comía el paso y la política no se movía: KL por actualización ≈ 0,001), ventajas normalizadas
   sobre todo el lote (por minilote producía NaN con minilotes de 1 elemento), KL al imán 0,05,
   imán renovado cada 25 iteraciones.
+
+## 9. Escalado al PC de entrenamiento (03/10/2026)
+- Máquina de entrenamiento: PC del usuario con **RTX 3060**; desarrollo en el portátil.
+- Medido en la prueba 2 (2 núcleos, sin GPU): por iteración, ~1 s jugando y ~13 s aprendiendo.
+  Con GPU, aprender se acelera mucho y pasa a frenar el jugar. Por eso:
+  - `rollout.py`: **procesos actores** (spawn, válido en Windows) con copia de la red en CPU, que
+    reciben los pesos en cada iteración (síncrono, on-policy) y devuelven arrays;
+  - actualización PPO **vectorizada**: todo el lote en el dispositivo y minilotes por índices.
+- Verificado: la imitación con 2 actores sigue la misma curva (65 % → 91 % de acierto en 8 it.).
+- Pendiente de medir en la 3060: decisiones/s y segundos por iteración.

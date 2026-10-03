@@ -1,6 +1,7 @@
 """Entrenamiento por self-play: PPO con regularización hacia un "imán" (estilo MMD / R-NaD).
 
-- Juegan `--envs` partidas en paralelo (VecEnv en Rust). Cada partida nueva elige rival del
+- Juegan `--envs` partidas en paralelo (VecEnv en Rust) en cada uno de `--actores` procesos
+  (por defecto, con GPU: núcleos − 1, máx. 8; sin GPU: 0 = todo en el proceso principal). Cada partida nueva elige rival del
   `--pool`: "self" (los 4 asientos son la red) o un bot de Rust (la red juega una pareja).
 - Las decisiones de cada asiento forman una cadena; cuando acaba la partida se calcula la
   ventaja (GAE) de cada cadena y pasa al lote de entrenamiento. Las partidas a medias siguen en
@@ -16,7 +17,7 @@
   y se puede reanudar con `--resume`. Ctrl+C termina la iteración en curso y guarda.
 
 Ejemplos:
-    python -m musai.train.ppo --out runs/prueba --minutes 30
+    python -m musai.train.ppo --out runs/prueba --bc-iters 30 --minutes 30
     python -m musai.train.ppo --out runs/prueba --resume runs/prueba/ultimo.pt --hours 8
 """
 from __future__ import annotations
@@ -28,7 +29,6 @@ import json
 import os
 import signal
 import time
-from dataclasses import dataclass
 
 import numpy as np
 import torch
@@ -37,59 +37,12 @@ import torch.nn.functional as F
 import mus_engine as me
 
 from musai.agent.net import MusNet, NetConfig, n_params
-from musai.agent.policy import act, batch_from_rust, to_tensors
 from musai.train.evaluate import evaluate
+from musai.train.rollout import ActorPool, Collector, Tr, gae  # noqa: F401 (Tr y gae se reexportan)
 
 
-@dataclass
-class Tr:
-    obs: np.ndarray
-    tokens: np.ndarray  # float16, recortado a ntok filas
-    ntok: int
-    hand: int
-    oracle: np.ndarray
-    mask: np.ndarray
-    action: int
-    logp: float
-    value: float
-    reward: float = 0.0
-    teacher: int = -1
-
-
-def gae(chain: list[Tr], gamma: float, lam: float) -> tuple[np.ndarray, np.ndarray]:
-    T = len(chain)
-    adv = np.zeros(T, np.float32)
-    last = 0.0
-    for t in reversed(range(T)):
-        v_next = chain[t + 1].value if t + 1 < T else 0.0  # fin de partida: valor 0
-        delta = chain[t].reward + gamma * v_next - chain[t].value
-        last = delta + gamma * lam * last
-        adv[t] = last
-    ret = adv + np.array([c.value for c in chain], np.float32)
-    return adv, ret
-
-
-def make_minibatch(data: list[Tr], idx: np.ndarray, adv: np.ndarray, ret: np.ndarray, device):
-    L = max(max(data[i].ntok for i in idx), 1)
-    tokens = np.zeros((len(idx), L, me.TOKEN_DIM), np.float32)
-    for k, i in enumerate(idx):
-        n = data[i].ntok
-        if n:
-            tokens[k, :n] = data[i].tokens
-    st = lambda f, dt: torch.from_numpy(np.array([f(data[i]) for i in idx], dtype=dt)).to(device)
-    return {
-        "obs": torch.from_numpy(np.stack([data[i].obs for i in idx])).to(device),
-        "tokens": torch.from_numpy(tokens).to(device),
-        "ntok": st(lambda d: d.ntok, np.int64),
-        "hand": st(lambda d: d.hand, np.int64),
-        "oracle": torch.from_numpy(np.stack([data[i].oracle for i in idx])).to(device),
-        "mask": torch.from_numpy(np.stack([data[i].mask for i in idx])).to(device),
-        "action": st(lambda d: d.action, np.int64),
-        "teacher": st(lambda d: d.teacher, np.int64),
-        "logp": st(lambda d: d.logp, np.float32),
-        "adv": torch.from_numpy(adv[idx]).to(device),
-        "ret": torch.from_numpy(ret[idx]).to(device),
-    }
+def to_device(arr: dict, device) -> dict:
+    return {k: torch.from_numpy(v).to(device) for k, v in arr.items()}
 
 
 def parse_pool(s: str) -> list[tuple[str, float]]:
@@ -107,7 +60,9 @@ def main():
     ap.add_argument("--minutes", type=float, default=None)
     ap.add_argument("--hours", type=float, default=None)
     ap.add_argument("--iters", type=int, default=None)
-    ap.add_argument("--envs", type=int, default=64)
+    ap.add_argument("--envs", type=int, default=64, help="partidas en paralelo por actor")
+    ap.add_argument("--actores", type=int, default=-1,
+                    help="procesos que juegan en paralelo (-1 = auto, 0 = en el proceso principal)")
     ap.add_argument("--batch", type=int, default=16384, help="decisiones por actualización")
     ap.add_argument("--minibatch", type=int, default=1024)
     ap.add_argument("--epochs", type=int, default=4)
@@ -172,12 +127,20 @@ def main():
                       "entropia", "kl_iman", "kl_aprox",
                       "eval_heur", "eval_heur_ci", "eval_alea", "eval_alea_ci"])
 
-    # --- entorno --------------------------------------------------------------------------
-    n = args.envs
-    env = me.VecEnv(n, pool=parse_pool(args.pool), seed=args.seed * 7919 + start_iter,
-                    senas=bool(args.senas), p_pillar=args.p_pillar)
-    b = batch_from_rust(env.reset(), n)
-    chains: list[list[list[Tr]]] = [[[] for _ in range(4)] for _ in range(n)]
+    # --- quién juega las partidas ---------------------------------------------------------
+    n_act = args.actores
+    if n_act < 0:
+        n_act = min(max((os.cpu_count() or 2) - 1, 1), 8) if device == "cuda" else 0
+    col_kw = dict(n_envs=args.envs, pool=parse_pool(args.pool), seed=args.seed * 7919 + start_iter,
+                  senas=bool(args.senas), p_pillar=args.p_pillar, gamma=args.gamma, lam=args.lam)
+    if n_act > 0:
+        actors = ActorPool(n_act, net_cfg=net_cfg.to_dict(), **col_kw)
+        collector = None
+    else:
+        actors = None
+        collector = Collector(device=device, **col_kw)
+    print(f"actores: {n_act or 'ninguno (todo en el proceso principal)'} · partidas en paralelo: "
+          f"{args.envs * max(n_act, 1)}", flush=True)
     t0 = time.time()
     it = start_iter
 
@@ -186,7 +149,6 @@ def main():
                     "iter": it, "decisions": decisions, "games": games, "net_cfg": net_cfg.to_dict(),
                     "best_eval": best, "args": vars(args)}, os.path.join(args.out, f"{tag}.pt"))
 
-    rng = np.random.default_rng(args.seed + start_iter)
     stop = {"flag": False}
 
     def _sigint(sig, frame):
@@ -196,139 +158,123 @@ def main():
         print("Ctrl+C: termino esta iteración, guardo y salgo (otro Ctrl+C para salir ya)", flush=True)
 
     signal.signal(signal.SIGINT, _sigint)
-    while True:
-        bc = it < args.bc_iters
-        env.set_teacher(bc, args.seed + it)
-        # ---------------- recoger experiencia hasta tener `batch` decisiones de partidas acabadas
-        ready: list[Tr] = []
-        adv_l, ret_l = [], []
-        t_col = time.time()
-        steps_col = 0
-        net.eval()
-        while len(ready) < args.batch:
-            t = to_tensors(b, None, device)
-            a, logp, v = act(net, t, sample=True, with_value=True)
-            teacher = b["teacher"]
-            if bc:
-                propia = (rng.random(n) < args.bc_mix) | (teacher < 0)  # -1: sin maestro en este lote
-                a = np.where(propia, a, teacher)
-            for i in range(n):
-                s = int(b["seat"][i])
-                tr = Tr(b["obs"][i].copy(), b["tokens"][i, : b["ntok"][i]].astype(np.float16),
-                        int(b["ntok"][i]), int(b["hand"][i]), b["oracle"][i].copy(), b["mask"][i].copy(),
-                        int(a[i]), float(logp[i]), float(v[i]), teacher=int(teacher[i]))
-                chains[i][s].append(tr)
-            b = batch_from_rust(env.step(a.tolist()), n)
-            steps_col += n
-            for i in range(n):
-                if b["done"][i]:
-                    for s in range(4):
-                        ch = chains[i][s]
-                        if ch:
-                            ch[-1].reward += float(b["final_rew"][i, s])
-                            adv, ret = gae(ch, args.gamma, args.lam)
-                            ready.extend(ch)
-                            adv_l.append(adv)
-                            ret_l.append(ret)
-                    chains[i] = [[] for _ in range(4)]
-                    games += 1
-                ch = chains[i][int(b["seat"][i])]
-                if ch:
-                    ch[-1].reward += float(b["reward_prev"][i])
-        decisions += steps_col
-        dps = steps_col / (time.time() - t_col)
+    try:
+        while True:
+            bc = it < args.bc_iters
+            # ---------------- recoger experiencia hasta tener `batch` decisiones de partidas acabadas
+            t_col = time.time()
+            if actors:
+                arr, steps_col, g = actors.collect(net, args.batch, bc, args.bc_mix, args.seed + it)
+            else:
+                arr, steps_col, g = collector.collect(net, args.batch, bc, args.bc_mix, args.seed + it)
+            games += g
+            decisions += steps_col
+            t_jugar = time.time() - t_col
+            dps = steps_col / t_jugar
+            t_upd = time.time()
 
-        # ---------------- actualización PPO
-        net.train()
-        adv_all = np.concatenate(adv_l)
-        ret_all = np.concatenate(ret_l)
-        # normalizar las ventajas sobre todo el lote (no por minilote: uno de 1 elemento daría NaN)
-        adv_all = (adv_all - adv_all.mean()) / (adv_all.std() + 1e-8)
-        N = len(ready)
-        n_mb = max(1, round(N / args.minibatch))
-        skipped = 0
-        sums = {"pi": 0.0, "v": 0.0, "ent": 0.0, "klm": 0.0, "kla": 0.0, "acc": 0.0, "n": 0}
-        for _ in range(args.epochs):
-            perm = np.random.permutation(N)
-            for idx in np.array_split(perm, n_mb):  # minilotes de tamaño casi igual
-                mb = make_minibatch(ready, idx, adv_all, ret_all, device)
-                logits, value = net(mb["obs"], mb["tokens"], mb["ntok"], mb["hand"], mb["mask"], mb["oracle"])
-                logp_all = F.log_softmax(logits, dim=1)
-                logp = logp_all.gather(1, mb["action"].unsqueeze(1)).squeeze(1)
-                p_all = logp_all.exp()
-                ent = -(p_all * logp_all.masked_fill(~mb["mask"], 0.0)).sum(1).mean()
-                if bc:
-                    loss_pi = F.nll_loss(logp_all, mb["teacher"], ignore_index=-1)  # imitar al maestro
-                    ok = mb["teacher"] >= 0
-                    sums["acc"] += (logits.argmax(1)[ok] == mb["teacher"][ok]).float().mean().item()
-                else:
-                    ratio = (logp - mb["logp"]).exp()
-                    adv = mb["adv"]
-                    loss_pi = -torch.min(ratio * adv, ratio.clamp(1 - args.clip, 1 + args.clip) * adv).mean()
-                loss_v = F.mse_loss(value, mb["ret"])
-                with torch.no_grad():
-                    mlogits, _ = magnet(mb["obs"], mb["tokens"], mb["ntok"], mb["hand"], mb["mask"])
-                    mlogp = F.log_softmax(mlogits, dim=1)
-                kl_m = (p_all * (logp_all - mlogp).masked_fill(~mb["mask"], 0.0)).sum(1).mean()
-                if bc:
-                    loss = loss_pi + args.vf_coef * loss_v
-                else:
-                    loss = loss_pi + args.vf_coef * loss_v - args.ent_coef * ent + args.kl_coef * kl_m
-                if not torch.isfinite(loss):
-                    skipped += 1  # nunca aplicar un paso con NaN/inf
-                    continue
-                opt.zero_grad(set_to_none=True)
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(net.parameters(), args.max_grad_norm)
-                opt.step()
-                with torch.no_grad():
-                    kla = (mb["logp"] - logp).mean().item()
-                sums["pi"] += loss_pi.item(); sums["v"] += loss_v.item(); sums["ent"] += ent.item()
-                sums["klm"] += kl_m.item(); sums["kla"] += kla; sums["n"] += 1
-        it += 1
-        k = max(sums["n"], 1)
-        if skipped:
-            print(f"aviso: {skipped} minilotes con pérdida no finita descartados", flush=True)
-        if not all(torch.isfinite(p).all() for p in net.parameters()):
-            raise RuntimeError("pesos no finitos: reanuda desde el último checkpoint")
-        if it % args.magnet_every == 0 or it == args.bc_iters:
-            magnet.load_state_dict(net.state_dict())
+            # ---------------- actualización PPO
+            net.train()
+            D = to_device(arr, device)
+            # normalizar las ventajas sobre todo el lote (no por minilote: uno de 1 elemento daría NaN)
+            D["adv"] = (D["adv"] - D["adv"].mean()) / (D["adv"].std() + 1e-8)
+            N = D["action"].shape[0]
+            n_mb = max(1, round(N / args.minibatch))
+            skipped = 0
+            sums = {"pi": 0.0, "v": 0.0, "ent": 0.0, "klm": 0.0, "kla": 0.0, "acc": 0.0, "n": 0}
+            for _ in range(args.epochs):
+                perm = torch.randperm(N, device=device)
+                for idx in perm.tensor_split(n_mb):  # minilotes de tamaño casi igual
+                    ntok = D["ntok"][idx]
+                    L = max(int(ntok.max()), 1)
+                    mb = {k: D[k][idx] for k in ("obs", "hand", "oracle", "mask", "action", "teacher",
+                                                 "logp", "adv", "ret")}
+                    mb["tokens"] = D["tokens"][idx, :L].float()
+                    mb["ntok"] = ntok
+                    logits, value = net(mb["obs"], mb["tokens"], mb["ntok"], mb["hand"], mb["mask"], mb["oracle"])
+                    logp_all = F.log_softmax(logits, dim=1)
+                    logp = logp_all.gather(1, mb["action"].unsqueeze(1)).squeeze(1)
+                    p_all = logp_all.exp()
+                    ent = -(p_all * logp_all.masked_fill(~mb["mask"], 0.0)).sum(1).mean()
+                    if bc:
+                        loss_pi = F.nll_loss(logp_all, mb["teacher"], ignore_index=-1)  # imitar al maestro
+                        ok = mb["teacher"] >= 0
+                        sums["acc"] += (logits.argmax(1)[ok] == mb["teacher"][ok]).float().mean().item()
+                    else:
+                        ratio = (logp - mb["logp"]).exp()
+                        adv = mb["adv"]
+                        loss_pi = -torch.min(ratio * adv, ratio.clamp(1 - args.clip, 1 + args.clip) * adv).mean()
+                    loss_v = F.mse_loss(value, mb["ret"])
+                    with torch.no_grad():
+                        mlogits, _ = magnet(mb["obs"], mb["tokens"], mb["ntok"], mb["hand"], mb["mask"])
+                        mlogp = F.log_softmax(mlogits, dim=1)
+                    kl_m = (p_all * (logp_all - mlogp).masked_fill(~mb["mask"], 0.0)).sum(1).mean()
+                    if bc:
+                        loss = loss_pi + args.vf_coef * loss_v
+                    else:
+                        loss = loss_pi + args.vf_coef * loss_v - args.ent_coef * ent + args.kl_coef * kl_m
+                    if not torch.isfinite(loss):
+                        skipped += 1  # nunca aplicar un paso con NaN/inf
+                        continue
+                    opt.zero_grad(set_to_none=True)
+                    loss.backward()
+                    torch.nn.utils.clip_grad_norm_(net.parameters(), args.max_grad_norm)
+                    opt.step()
+                    with torch.no_grad():
+                        kla = (mb["logp"] - logp).mean().item()
+                    sums["pi"] += loss_pi.item(); sums["v"] += loss_v.item(); sums["ent"] += ent.item()
+                    sums["klm"] += kl_m.item(); sums["kla"] += kla; sums["n"] += 1
+            del D
+            if device == "cuda":
+                torch.cuda.synchronize()
+            t_aprender = time.time() - t_upd
+            it += 1
+            k = max(sums["n"], 1)
+            if skipped:
+                print(f"aviso: {skipped} minilotes con pérdida no finita descartados", flush=True)
+            if not all(torch.isfinite(p).all() for p in net.parameters()):
+                raise RuntimeError("pesos no finitos: reanuda desde el último checkpoint")
+            if it % args.magnet_every == 0 or it == args.bc_iters:
+                magnet.load_state_dict(net.state_dict())
 
-        # ---------------- evaluación y registro
-        minutes = (time.time() - t0) / 60
-        ev = {}
-        if args.eval_every and it % args.eval_every == 0:
-            for rival in ("heuristico", "aleatorio"):
-                ev[rival] = evaluate(net, rival, args.eval_pairs, device=device,
-                                     senas=bool(args.senas), p_pillar=args.p_pillar)
-        line = (f"{'IMIT' if bc else 'PPO '} it {it:5d} · {minutes:6.1f} min · {decisions:,} decisiones · {games:,} partidas · "
-                f"{dps:,.0f} dec/s · pi {sums['pi']/k:+.3f} v {sums['v']/k:.3f} "
-                + (f"acierto {100*sums['acc']/k:.1f}%" if bc else
-                 f"ent {sums['ent']/k:.2f} kl_imán {sums['klm']/k:.3f} kl {sums['kla']/k:.4f}"))
-        if ev:
-            line += (f" · EVAL heurístico {100*ev['heuristico']['win_rate']:.1f}%±{100*ev['heuristico']['ci95']:.1f}"
-                     f" aleatorio {100*ev['aleatorio']['win_rate']:.1f}%±{100*ev['aleatorio']['ci95']:.1f}")
-        print(line, flush=True)
-        log.writerow([it, round(minutes, 2), decisions, games, round(dps), sums["pi"]/k, sums["v"]/k,
-                      sums["ent"]/k, sums["klm"]/k, sums["kla"]/k,
-                      ev.get("heuristico", {}).get("win_rate", ""), ev.get("heuristico", {}).get("ci95", ""),
-                      ev.get("aleatorio", {}).get("win_rate", ""), ev.get("aleatorio", {}).get("ci95", "")])
-        log_f.flush()
-        if ev and not bc and ev["heuristico"]["win_rate"] > best:
-            best = ev["heuristico"]["win_rate"]
-            save("mejor")  # el mejor cerebro según la evaluación contra el heurístico
-            print(f"  nuevo mejor: {100 * best:.1f}% contra el heurístico → mejor.pt", flush=True)
-        if it % args.save_every == 0:
-            save()
+            # ---------------- evaluación y registro
+            minutes = (time.time() - t0) / 60
+            ev = {}
+            if args.eval_every and it % args.eval_every == 0:
+                for rival in ("heuristico", "aleatorio"):
+                    ev[rival] = evaluate(net, rival, args.eval_pairs, device=device,
+                                         senas=bool(args.senas), p_pillar=args.p_pillar)
+            line = (f"{'IMIT' if bc else 'PPO '} it {it:5d} · {minutes:6.1f} min · {decisions:,} decisiones · {games:,} partidas · "
+                    f"{dps:,.0f} dec/s · jugar {t_jugar:.1f}s aprender {t_aprender:.1f}s · pi {sums['pi']/k:+.3f} v {sums['v']/k:.3f} "
+                    + (f"acierto {100*sums['acc']/k:.1f}%" if bc else
+                     f"ent {sums['ent']/k:.2f} kl_imán {sums['klm']/k:.3f} kl {sums['kla']/k:.4f}"))
+            if ev:
+                line += (f" · EVAL heurístico {100*ev['heuristico']['win_rate']:.1f}%±{100*ev['heuristico']['ci95']:.1f}"
+                         f" aleatorio {100*ev['aleatorio']['win_rate']:.1f}%±{100*ev['aleatorio']['ci95']:.1f}")
+            print(line, flush=True)
+            log.writerow([it, round(minutes, 2), decisions, games, round(dps), sums["pi"]/k, sums["v"]/k,
+                          sums["ent"]/k, sums["klm"]/k, sums["kla"]/k,
+                          ev.get("heuristico", {}).get("win_rate", ""), ev.get("heuristico", {}).get("ci95", ""),
+                          ev.get("aleatorio", {}).get("win_rate", ""), ev.get("aleatorio", {}).get("ci95", "")])
+            log_f.flush()
+            if ev and not bc and ev["heuristico"]["win_rate"] > best:
+                best = ev["heuristico"]["win_rate"]
+                save("mejor")  # el mejor cerebro según la evaluación contra el heurístico
+                print(f"  nuevo mejor: {100 * best:.1f}% contra el heurístico → mejor.pt", flush=True)
+            if it % args.save_every == 0:
+                save()
 
-        done = (args.iters is not None and it - start_iter >= args.iters) or \
-               (limit_s is not None and time.time() - t0 >= limit_s) or stop["flag"]
-        if done:
-            save()
-            print(f"fin: {it} iteraciones, {decisions:,} decisiones, {games:,} partidas. "
-                  f"Checkpoint en {os.path.join(args.out, 'ultimo.pt')}")
-            break
-    log_f.close()
+            done = (args.iters is not None and it - start_iter >= args.iters) or \
+                   (limit_s is not None and time.time() - t0 >= limit_s) or stop["flag"]
+            if done:
+                save()
+                print(f"fin: {it} iteraciones, {decisions:,} decisiones, {games:,} partidas. "
+                      f"Checkpoint en {os.path.join(args.out, 'ultimo.pt')}")
+                break
+    finally:
+        if actors:
+            actors.close()
+        log_f.close()
 
 
 if __name__ == "__main__":

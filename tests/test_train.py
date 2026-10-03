@@ -9,7 +9,7 @@ import mus_engine as me
 from musai.agent.net import MusNet
 from musai.agent.policy import act, batch_from_rust, to_tensors
 from musai.train.evaluate import evaluate, load_net
-from musai.train.ppo import Tr, gae
+from musai.train.rollout import Tr, gae
 
 
 def test_red_solo_elige_acciones_legales():
@@ -45,3 +45,13 @@ def test_entrenador_una_iteracion_y_reanudar(tmp_path):
     ck = torch.load(out / "ultimo.pt", weights_only=False)
     assert ck["iter"] == 2
     assert load_net(str(out / "ultimo.pt")) is not None
+
+
+def test_entrenador_con_procesos_actores(tmp_path):
+    out = tmp_path / "act"
+    cmd = [sys.executable, "-m", "musai.train.ppo", "--out", str(out), "--envs", "8", "--batch", "512",
+           "--minibatch", "256", "--epochs", "1", "--iters", "2", "--bc-iters", "1", "--actores", "2",
+           "--eval-every", "0"]
+    r = subprocess.run(cmd, check=True, capture_output=True, text=True)
+    assert "actores: 2" in r.stdout and "IMIT" in r.stdout and "PPO" in r.stdout
+    assert torch.load(out / "ultimo.pt", weights_only=False)["iter"] == 2
