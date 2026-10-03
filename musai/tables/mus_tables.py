@@ -190,7 +190,7 @@ def main() -> None:
     rrrr = names.index("RRRR")
     print(f"RRRR mano -> {dict(zip(cols, eq[rrrr, 0].round(3)))}")
     # Consistencia: la suma ponderada de P(ganar grande) sobre los 4 asientos debe ~ 0.5 por pareja
-    print(f"media P(grande) pareja mano = {(eq[:, 0, 0] * w).sum():.4f}  (≈ ventaja de ser mano)")
+    print(f"media P(grande) pareja mano = {(eq[:, 0, 0] * w).sum():.4f}  (~ ventaja de ser mano)")
 
 
 if __name__ == "__main__":

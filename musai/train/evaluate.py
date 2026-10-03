@@ -9,6 +9,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import sys
 import math
 
 import numpy as np
@@ -20,6 +21,16 @@ from musai.agent.net import MusNet, NetConfig
 from musai.agent.policy import act, batch_from_rust, to_tensors
 
 EVAL_SEED = 0xE7A1
+
+
+def _salida_segura():
+    """En Windows, si la salida va a un archivo o tubería se usa cp1252; un carácter que no
+    exista ahí no debe tumbar un entrenamiento de horas: se sustituye por '?'."""
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
 
 
 def evaluate(net: MusNet, rival: str = "heuristico", n_parejas: int = 200, seed: int = EVAL_SEED,
@@ -66,6 +77,7 @@ def main():
     ap.add_argument("--parejas", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=12345)
     args = ap.parse_args()
+    _salida_segura()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     net = load_net(args.checkpoint, device)
     r = evaluate(net, args.rival, args.parejas, args.seed, device)

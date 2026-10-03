@@ -23,6 +23,7 @@ Ejemplos:
 from __future__ import annotations
 
 import argparse
+import sys
 import copy
 import csv
 import json
@@ -43,6 +44,16 @@ from musai.train.rollout import ActorPool, Collector, Tr, gae  # noqa: F401 (Tr 
 
 def to_device(arr: dict, device) -> dict:
     return {k: torch.from_numpy(v).to(device) for k, v in arr.items()}
+
+
+def _salida_segura():
+    """En Windows, si la salida va a un archivo o tubería se usa cp1252; un carácter que no
+    exista ahí no debe tumbar un entrenamiento de horas: se sustituye por '?'."""
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
 
 
 def physical_cores() -> int:
@@ -99,6 +110,7 @@ def main():
     ap.add_argument("--device", default="auto")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
+    _salida_segura()
 
     os.makedirs(args.out, exist_ok=True)
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
@@ -272,7 +284,7 @@ def main():
             if ev and not bc and ev["heuristico"]["win_rate"] > best:
                 best = ev["heuristico"]["win_rate"]
                 save("mejor")  # el mejor cerebro según la evaluación contra el heurístico
-                print(f"  nuevo mejor: {100 * best:.1f}% contra el heurístico → mejor.pt", flush=True)
+                print(f"  nuevo mejor: {100 * best:.1f}% contra el heurístico -> mejor.pt", flush=True)
             if it % args.save_every == 0:
                 save()
 

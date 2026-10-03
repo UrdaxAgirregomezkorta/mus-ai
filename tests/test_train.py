@@ -52,6 +52,6 @@ def test_entrenador_con_procesos_actores(tmp_path):
     cmd = [sys.executable, "-m", "musai.train.ppo", "--out", str(out), "--envs", "8", "--batch", "512",
            "--minibatch", "256", "--epochs", "1", "--iters", "2", "--bc-iters", "1", "--actores", "2",
            "--eval-every", "0"]
-    r = subprocess.run(cmd, check=True, capture_output=True, text=True)
+    r = subprocess.run(cmd, check=True, capture_output=True, text=True, errors="replace")
     assert "actores: 2" in r.stdout and "IMIT" in r.stdout and "PPO" in r.stdout
     assert torch.load(out / "ultimo.pt", weights_only=False)["iter"] == 2
