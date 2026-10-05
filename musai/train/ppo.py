@@ -39,6 +39,7 @@ import mus_engine as me
 
 from musai.agent.net import MusNet, NetConfig, n_params
 from musai.train.evaluate import evaluate
+from musai.train.grafica import generar as generar_grafica
 from musai.train.rollout import ActorPool, Collector, Tr, gae  # noqa: F401 (Tr y gae se reexportan)
 
 
@@ -100,7 +101,10 @@ def main():
     ap.add_argument("--bc-iters", type=int, default=0, help="iteraciones iniciales imitando al heurístico")
     ap.add_argument("--bc-mix", type=float, default=0.25, help="fracción de jugadas propias durante la imitación")
     ap.add_argument("--magnet-every", type=int, default=25)
-    ap.add_argument("--pool", default="self:0.5,heuristico:0.35,aleatorio:0.15")
+    ap.add_argument("--pool", default="self:0.4,pasado:0.3,heuristico:0.2,aleatorio:0.1",
+                    help="rivales: self (contra sí misma), pasado (versiones antiguas), bots de Rust")
+    ap.add_argument("--snapshot-every", type=int, default=100,
+                    help="cada cuántas iteraciones se guarda una versión para la liga")
     ap.add_argument("--senas", type=int, default=1)
     ap.add_argument("--p-pillar", type=float, default=0.2)
     ap.add_argument("--eval-every", type=int, default=10)
@@ -124,7 +128,7 @@ def main():
     start_iter, decisions, games, best = 0, 0, 0, -1.0
     if args.resume:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
-        net_cfg = NetConfig(**ck["net_cfg"])
+        net_cfg = NetConfig.from_dict(ck["net_cfg"])
     else:
         ck, net_cfg = None, NetConfig()
     net = MusNet(net_cfg).to(device)
@@ -168,6 +172,33 @@ def main():
     t0 = time.time()
     it = start_iter
 
+    # --- liga: versiones antiguas guardadas en <out>/historia ---------------------------------
+    hist_dir = os.path.join(args.out, "historia")
+    os.makedirs(hist_dir, exist_ok=True)
+    liga_rng = np.random.default_rng(args.seed + 977 + start_iter)
+
+    def versiones() -> list[str]:
+        return sorted(f for f in os.listdir(hist_dir) if f.endswith(".pt"))
+
+    def elegir_rival() -> tuple[dict | None, str]:
+        """Mitad de las veces una de las 3 más recientes, mitad cualquiera (evita olvidar)."""
+        vs = versiones()
+        if not vs:
+            return None, "-"
+        pool_v = vs[-3:] if liga_rng.random() < 0.5 else vs
+        f = pool_v[int(liga_rng.integers(len(pool_v)))]
+        state = torch.load(os.path.join(hist_dir, f), map_location="cpu", weights_only=True)
+        return state, f[:-3]
+
+    def guardar_version():
+        torch.save({k: v.detach().cpu() for k, v in net.state_dict().items()},
+                   os.path.join(hist_dir, f"it_{it:06d}.pt"))
+
+    rival_net_local = None
+    if not actors:
+        rival_net_local = MusNet(net_cfg).to(device)
+        rival_net_local.eval()
+
     def save(tag="ultimo"):
         torch.save({"model": net.state_dict(), "magnet": magnet.state_dict(), "opt": opt.state_dict(),
                     "iter": it, "decisions": decisions, "games": games, "net_cfg": net_cfg.to_dict(),
@@ -187,10 +218,16 @@ def main():
             bc = it < args.bc_iters
             # ---------------- recoger experiencia hasta tener `batch` decisiones de partidas acabadas
             t_col = time.time()
+            rival_state, rival_nombre = elegir_rival()
             if actors:
-                arr, steps_col, g = actors.collect(net, args.batch, bc, args.bc_mix, args.seed + it)
+                arr, steps_col, g = actors.collect(net, args.batch, bc, args.bc_mix, args.seed + it,
+                                                   rival_state)
             else:
-                arr, steps_col, g = collector.collect(net, args.batch, bc, args.bc_mix, args.seed + it)
+                rn = None
+                if rival_state is not None:
+                    rival_net_local.load_state_dict(rival_state)
+                    rn = rival_net_local
+                arr, steps_col, g = collector.collect(net, args.batch, bc, args.bc_mix, args.seed + it, rn)
             games += g
             decisions += steps_col
             t_jugar = time.time() - t_col
@@ -258,6 +295,8 @@ def main():
                 print(f"aviso: {skipped} minilotes con pérdida no finita descartados", flush=True)
             if not all(torch.isfinite(p).all() for p in net.parameters()):
                 raise RuntimeError("pesos no finitos: reanuda desde el último checkpoint")
+            if (not bc and args.snapshot_every and it % args.snapshot_every == 0) or it == args.bc_iters:
+                guardar_version()  # nueva versión para la liga
             if it % args.magnet_every == 0 or it == args.bc_iters:
                 magnet.load_state_dict(net.state_dict())
 
@@ -272,6 +311,8 @@ def main():
                     f"{dps:,.0f} dec/s · jugar {t_jugar:.1f}s aprender {t_aprender:.1f}s · pi {sums['pi']/k:+.3f} v {sums['v']/k:.3f} "
                     + (f"acierto {100*sums['acc']/k:.1f}%" if bc else
                      f"ent {sums['ent']/k:.2f} kl_imán {sums['klm']/k:.3f} kl {sums['kla']/k:.4f}"))
+            if "pasado" in args.pool:
+                line += f" · liga {rival_nombre}"
             if ev:
                 line += (f" · EVAL heurístico {100*ev['heuristico']['win_rate']:.1f}%±{100*ev['heuristico']['ci95']:.1f}"
                          f" aleatorio {100*ev['aleatorio']['win_rate']:.1f}%±{100*ev['aleatorio']['ci95']:.1f}")
@@ -281,6 +322,11 @@ def main():
                           ev.get("heuristico", {}).get("win_rate", ""), ev.get("heuristico", {}).get("ci95", ""),
                           ev.get("aleatorio", {}).get("win_rate", ""), ev.get("aleatorio", {}).get("ci95", "")])
             log_f.flush()
+            if ev:
+                try:
+                    generar_grafica(args.out)  # <out>/grafica.html
+                except Exception as e:  # una gráfica nunca debe parar el entrenamiento
+                    print(f"aviso: no se pudo generar la gráfica ({e})", flush=True)
             if ev and not bc and ev["heuristico"]["win_rate"] > best:
                 best = ev["heuristico"]["win_rate"]
                 save("mejor")  # el mejor cerebro según la evaluación contra el heurístico

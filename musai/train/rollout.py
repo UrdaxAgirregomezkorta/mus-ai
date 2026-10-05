@@ -97,9 +97,11 @@ class Collector:
         self.rng = np.random.default_rng(seed)
 
     def collect(self, net: MusNet, target: int, bc: bool = False, bc_mix: float = 0.25,
-                teacher_seed: int = 0) -> tuple[dict, int, int]:
+                teacher_seed: int = 0, rival_net: MusNet | None = None) -> tuple[dict, int, int]:
         """Juega hasta tener `target` decisiones de partidas acabadas.
-        Devuelve (arrays, decisiones jugadas, partidas acabadas)."""
+        En las partidas contra "pasado", los rivales juegan con `rival_net` (una versión antigua;
+        si no hay, con la red actual) y sus decisiones no se guardan como experiencia.
+        Devuelve (arrays, decisiones del que aprende, partidas acabadas)."""
         n, b = self.n, self.b
         self.env.set_teacher(bc, teacher_seed)
         ready: list[Tr] = []
@@ -107,18 +109,26 @@ class Collector:
         steps = games = 0
         net.eval()
         while len(ready) < target:
-            a, logp, v = act(net, to_tensors(b, None, self.device), sample=True, with_value=True)
+            t = to_tensors(b, None, self.device)
+            a, logp, v = act(net, t, sample=True, with_value=True)
+            rival = b["rival"]
+            if rival_net is not None and rival.any():
+                idx = np.nonzero(rival)[0]
+                a_r, _, _ = act(rival_net, to_tensors(b, idx, self.device), sample=True, with_value=False)
+                a[idx] = a_r
             teacher = b["teacher"]
             if bc:
                 propia = (self.rng.random(n) < bc_mix) | (teacher < 0)  # -1: sin maestro en este lote
-                a = np.where(propia, a, teacher)
+                a = np.where(propia | rival, a, teacher)
             for i in range(n):
+                if rival[i]:
+                    continue  # decisión de una versión antigua: no es experiencia del que aprende
                 self.chains[i][int(b["seat"][i])].append(
                     Tr(b["obs"][i].copy(), b["tokens"][i, : b["ntok"][i]].astype(np.float16),
                        int(b["ntok"][i]), int(b["hand"][i]), b["oracle"][i].copy(), b["mask"][i].copy(),
                        int(a[i]), float(logp[i]), float(v[i]), teacher=int(teacher[i])))
+            steps += int(n - rival.sum())
             b = batch_from_rust(self.env.step(a.tolist()), n)
-            steps += n
             for i in range(n):
                 if b["done"][i]:
                     for s in range(4):
@@ -143,15 +153,20 @@ class Collector:
 def _actor_main(rank: int, kw: dict, net_cfg: dict, cmd_q, res_q):
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C lo gestiona el proceso principal
     torch.set_num_threads(1)
-    net = MusNet(NetConfig(**net_cfg))
+    net = MusNet(NetConfig.from_dict(net_cfg))
+    rival_net = MusNet(NetConfig.from_dict(net_cfg))
     col = Collector(device="cpu", **kw)
     while True:
         msg = cmd_q.get()
         if msg is None:
             break
-        state, target, bc, bc_mix, teacher_seed = msg
+        state, rival_state, target, bc, bc_mix, teacher_seed = msg
         net.load_state_dict(state)
-        res_q.put((rank,) + col.collect(net, target, bc, bc_mix, teacher_seed))
+        rn = None
+        if rival_state is not None:
+            rival_net.load_state_dict(rival_state)
+            rn = rival_net
+        res_q.put((rank,) + col.collect(net, target, bc, bc_mix, teacher_seed, rn))
 
 
 class ActorPool:
@@ -170,11 +185,12 @@ class ActorPool:
             p.start()
             self.procs.append(p)
 
-    def collect(self, net: MusNet, target: int, bc: bool, bc_mix: float, teacher_seed: int):
+    def collect(self, net: MusNet, target: int, bc: bool, bc_mix: float, teacher_seed: int,
+                rival_state: dict | None = None):
         state = {k: v.detach().cpu() for k, v in net.state_dict().items()}
         per = -(-target // len(self.procs))
         for r, q in enumerate(self.cmd_qs):
-            q.put((state, per, bc, bc_mix, teacher_seed * 1000 + r))
+            q.put((state, rival_state, per, bc, bc_mix, teacher_seed * 1000 + r))
         parts, steps, games = [], 0, 0
         for _ in self.procs:
             _, arr, s, g = self.res_q.get()

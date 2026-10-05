@@ -65,7 +65,7 @@ def evaluate(net: MusNet, rival: str = "heuristico", n_parejas: int = 200, seed:
 
 def load_net(path: str, device="cpu") -> MusNet:
     ck = torch.load(path, map_location=device, weights_only=False)
-    net = MusNet(NetConfig(**ck["net_cfg"])).to(device)
+    net = MusNet(NetConfig.from_dict(ck["net_cfg"])).to(device)
     net.load_state_dict(ck["model"])
     return net
 

@@ -26,6 +26,7 @@ def batch_from_rust(d: dict, n: int) -> dict:
         "learner_team": np.frombuffer(d["learner_team"], np.int64),
         "active": np.frombuffer(d["active"], np.uint8).astype(bool),
         "teacher": np.frombuffer(d["teacher"], np.int64),
+        "rival": np.frombuffer(d["rival"], np.uint8).astype(bool),
     }
 
 

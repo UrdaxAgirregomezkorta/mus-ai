@@ -33,15 +33,27 @@ class NetConfig:
     tok_layers: int = 1
     hidden: int = 256
     value_hidden: int = 256
+    obs_dim: int = 0  # 0 = la observación completa actual (me.OBS_DIM)
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "NetConfig":
+        """Lee la configuración de un checkpoint. Los anteriores al 05/10/2026 no guardaban
+        `obs_dim` y se entrenaron con los primeros 234 valores: siguen funcionando con ellos."""
+        d = dict(d)
+        d.setdefault("obs_dim", me.OBS_DIM_V1)
+        return cls(**d)
 
 
 class MusNet(nn.Module):
     def __init__(self, cfg: NetConfig | None = None):
         super().__init__()
         self.cfg = cfg = cfg or NetConfig()
+        if not cfg.obs_dim:
+            cfg.obs_dim = me.OBS_DIM
+        self.obs_dim = cfg.obs_dim
         self.hand_emb = nn.Embedding(N_CLASSES, cfg.hand_emb)
 
         # Historial: proyección + token CLS + transformer pequeño
@@ -53,7 +65,7 @@ class MusNet(nn.Module):
         )
         self.tok_enc = nn.TransformerEncoder(layer, cfg.tok_layers, enable_nested_tensor=False)
 
-        trunk_in = me.OBS_DIM + cfg.hand_emb + cfg.d_tok
+        trunk_in = cfg.obs_dim + cfg.hand_emb + cfg.d_tok
         self.trunk = nn.Sequential(
             nn.Linear(trunk_in, cfg.hidden), nn.ReLU(),
             nn.Linear(cfg.hidden, cfg.hidden), nn.ReLU(),
@@ -81,7 +93,7 @@ class MusNet(nn.Module):
         idx = torch.arange(L, device=obs.device).unsqueeze(0)
         pad = torch.cat([torch.zeros(B, 1, dtype=torch.bool, device=obs.device), idx >= ntok.unsqueeze(1)], dim=1)
         h_tok = self.tok_enc(x, src_key_padding_mask=pad)[:, 0]
-        z = torch.cat([obs, self.hand_emb(hand), h_tok], dim=1)
+        z = torch.cat([obs[:, : self.obs_dim], self.hand_emb(hand), h_tok], dim=1)
         return self.trunk(z)
 
     def forward(self, obs, tokens, ntok, hand, mask=None, oracle=None):

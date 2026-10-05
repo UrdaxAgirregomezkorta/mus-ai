@@ -75,3 +75,14 @@ Ryzen 5 5600X + RTX 3060, 5 actores × 64 partidas, lotes de 32.768 decisiones, 
 
 Ahora la tarjeta gráfica es el cuello de botella (aprender > jugar). Pendiente: confirmar el
 62 % con 2.000 partidas (`evaluate --parejas 1000`).
+
+### Estilo del modelo de la prueba 2 (it. 90) frente al heurístico
+
+`python -m musai.train.estilo modelos/prueba2_it90.pt --parejas 300` (600 partidas, 72.000
+decisiones; coincide con el heurístico en el 81,7 % de las jugadas):
+- **Mucho más prudente ante envites**: con mano media en grande dice "no quiero" el 70 % de las
+  veces (heurístico 53 %); en chica, 79 % (heurístico 57 %).
+- **Ante órdago, casi nunca quiere** salvo con mano muy buena; incluso con mano fuerte en grande
+  solo quiere el 33 % (heurístico 68 %).
+- **Se descarta de 3 cartas** más a menudo (63 % frente a 43 %).
+- Al abrir el lance juega casi igual que el heurístico (de quien aprendió por imitación).

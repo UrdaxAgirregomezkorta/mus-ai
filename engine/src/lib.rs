@@ -233,6 +233,25 @@ mod py {
         })
     }
 
+    /// Probabilidad de que la pareja gane el lance (0 grande, 1 chica, 2 pares, 3 juego, 4 punto)
+    /// con esta clase de mano y posición respecto a la mano (0 = mano), sin saber nada más.
+    /// En pares/juego/punto, condicionada a que el lance se juegue con apuestas.
+    #[pyfunction]
+    fn equidad(clase: usize, pos: usize, lance: usize) -> PyResult<f32> {
+        if clase >= 330 || pos > 3 || lance > 4 {
+            return Err(PyValueError::new_err("clase 0..330, pos 0..4, lance 0..5"));
+        }
+        let t = bots::tables();
+        let d = bots::DESCONOCIDA;
+        Ok(match lance {
+            0 => t.grande[clase][pos][d],
+            1 => t.chica[clase][pos][d],
+            2 => t.pares_cond[clase][pos][d],
+            3 => t.juego_cond[clase][pos][d],
+            _ => t.punto_cond[clase][pos][d],
+        })
+    }
+
     /// Acción que elegiría el bot `name` en el estado actual (para el jugador en turno).
     #[pyfunction]
     #[pyo3(signature = (state, name="heuristico", seed=0))]
@@ -308,6 +327,7 @@ mod py {
         d.set_item("learner_team", bytes_i64(py, &b.learner_team))?;
         d.set_item("active", PyBytes::new(py, &b.active))?;
         d.set_item("teacher", bytes_i64(py, &b.teacher))?;
+        d.set_item("rival", PyBytes::new(py, &b.rival))?;
         Ok(d)
     }
 
@@ -354,6 +374,8 @@ mod py {
     fn mus_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_class::<PyVecEnv>()?;
         m.add_function(wrap_pyfunction!(bot_action, m)?)?;
+        m.add_function(wrap_pyfunction!(equidad, m)?)?;
+        m.add("OBS_DIM_V1", obs::OBS_DIM_V1)?;
         m.add_function(wrap_pyfunction!(duplicate_match, m)?)?;
         m.add("BOT_NAMES", bots::BOT_NAMES.to_vec())?;
         m.add("RL_NUM_ACTIONS", rl::RL_NUM_ACTIONS)?;

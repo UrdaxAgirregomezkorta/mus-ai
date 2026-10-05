@@ -9,6 +9,9 @@
 //!   transformer pequeño, más su número real de tokens.
 //! - `hand_class`: la clase 0..330 de mi mano, para una capa de embedding.
 //!
+//! Incluye las cartas concretas que **yo** he tirado y cuántas quedan en el mazo y en la pila
+//! de descartes (si el mazo se acaba, se roba de los descartes: casi todo cartas malas).
+//!
 //! Qué NO entra nunca: cartas de los otros tres, orden o contenido del mazo, generador
 //! aleatorio, **qué** cartas se descartó cada uno (solo **cuántas**), las señas rivales que
 //! no ha pillado (ni siquiera si las hubo) ni si a él le han pillado las suyas. Lo garantiza el test
@@ -40,7 +43,25 @@ pub const OBS_LAYOUT: &[(&str, usize)] = &[
     ("resultados_lances", 5 * 9),
     ("apuesta_vigente", 9),
     ("senas", SENAS_DIM),
+    // Añadidos el 05/10/2026 al final (los modelos anteriores usan solo los primeros 234).
+    ("mis_descartes", 8),
+    ("mazo", 3),
 ];
+
+/// Posición de un bloque dentro del vector plano.
+pub fn block_offset(name: &str) -> usize {
+    let mut off = 0;
+    for &(n, len) in OBS_LAYOUT {
+        if n == name {
+            return off;
+        }
+        off += len;
+    }
+    panic!("bloque desconocido: {name}");
+}
+
+/// Tamaño de la observación antes de añadir `mis_descartes` y `mazo`.
+pub const OBS_DIM_V1: usize = 234;
 
 pub const OBS_DIM: usize = {
     let mut total = 0;
@@ -236,6 +257,17 @@ pub fn encode(s: &MusState, seat: u8) -> Observation {
     for x in senas {
         w.push(x);
     }
+
+    // --- qué cartas he tirado yo en esta mano (de los demás solo sé cuántas) -------------
+    for &n in &s.tiradas[me] {
+        w.push((n as f32 / 8.0).min(1.0));
+    }
+
+    // --- baraja: cartas que quedan en el mazo, en la pila de descartes y si se rebarajó ---
+    let (mazo, pila, rebarajes) = s.deck_info();
+    w.push(mazo as f32 / 40.0);
+    w.push(pila as f32 / 40.0);
+    w.flag(rebarajes > 0);
     debug_assert_eq!(w.v.len(), OBS_DIM);
 
     // --- historial de la mano como tokens ------------------------------------------------
@@ -357,7 +389,7 @@ mod tests {
                     }
                     let socio = (e.seat + 2) % 4;
                     let o = encode(s, socio);
-                    let base = OBS_DIM - SENAS_DIM;
+                    let base = block_offset("senas");
                     assert_eq!(o.flat[base + 2 * N_SENAS + k as usize], 1.0, "el compañero no ve la seña");
                     for rival in [(e.seat + 1) % 4, (e.seat + 3) % 4] {
                         total += 1;
@@ -370,6 +402,26 @@ mod tests {
         });
         let frac = vistas_rival as f64 / total as f64;
         assert!(total > 1000 && (frac - 0.3).abs() < 0.05, "pilladas {frac:.3} de {total}");
+    }
+
+    /// Saber qué he tirado yo y el estado del mazo llega a la observación.
+    #[test]
+    fn ve_sus_descartes_y_el_mazo() {
+        let base = block_offset("mis_descartes");
+        let mut vistos = 0;
+        partidas(100, |s| {
+            for seat in 0..4u8 {
+                let o = encode(s, seat);
+                let mias: u8 = s.tiradas[seat as usize].iter().sum();
+                let suma: f32 = o.flat[base..base + 8].iter().sum();
+                assert!((suma * 8.0 - mias as f32).abs() < 1e-3 || mias > 8);
+                let (mazo, pila, _) = s.deck_info();
+                assert!((o.flat[base + 8] - mazo as f32 / 40.0).abs() < 1e-6);
+                assert!((o.flat[base + 9] - pila as f32 / 40.0).abs() < 1e-6);
+                vistos += (mias > 0) as u32;
+            }
+        });
+        assert!(vistos > 100);
     }
 
     /// Los descartes de los demás solo aportan cuántas cartas, nunca cuáles.

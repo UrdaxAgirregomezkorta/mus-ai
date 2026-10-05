@@ -249,11 +249,13 @@ pub struct Deck {
     n_mazo: u8,
     desc: [Card; N_CARDS],
     n_desc: u8,
+    /// Veces que, en esta mano, se acabó el mazo y se barajaron los descartes (público).
+    rebarajes: u8,
 }
 
 impl Deck {
     fn from_cards(cards: &[Card], rng: &mut Rng) -> Self {
-        let mut d = Deck { mazo: [0; N_CARDS], n_mazo: cards.len() as u8, desc: [0; N_CARDS], n_desc: 0 };
+        let mut d = Deck { mazo: [0; N_CARDS], n_mazo: cards.len() as u8, desc: [0; N_CARDS], n_desc: 0, rebarajes: 0 };
         d.mazo[..cards.len()].copy_from_slice(cards);
         rng.shuffle(&mut d.mazo[..cards.len()]);
         d
@@ -272,6 +274,7 @@ impl Deck {
             self.mazo[..n].copy_from_slice(&self.desc[..n]);
             self.n_mazo = self.n_desc;
             self.n_desc = 0;
+            self.rebarajes = self.rebarajes.saturating_add(1);
             rng.shuffle(&mut self.mazo[..n]);
         }
         self.n_mazo -= 1;
@@ -303,6 +306,14 @@ impl Deck {
 
     pub fn len_mazo(&self) -> u8 {
         self.n_mazo
+    }
+
+    pub fn len_descartes(&self) -> u8 {
+        self.n_desc
+    }
+
+    pub fn rebarajes(&self) -> u8 {
+        self.rebarajes
     }
 }
 
@@ -339,6 +350,9 @@ pub struct MusState {
     pub ultima_mano_cartas: [Hand; 4],
     pub decl_pares: Option<[bool; 4]>,
     pub decl_juego: Option<[bool; 4]>,
+    /// Cartas tiradas en los descartes de esta mano, por asiento y rango abstracto.
+    /// Cada jugador solo conoce las suyas (de los demás solo se sabe cuántas).
+    pub tiradas: [[u8; 8]; 4],
     pub hist: Vec<Evento>,
     pub ganador: Option<u8>,
     pub manos_terminadas: u32,
@@ -421,6 +435,7 @@ impl MusState {
             ultima_mano_cartas: [[0; 4]; 4],
             decl_pares: None,
             decl_juego: None,
+            tiradas: [[0; 8]; 4],
             hist: Vec::with_capacity(64),
             ganador: None,
             manos_terminadas: 0,
@@ -456,6 +471,11 @@ impl MusState {
     /// Fuerza las próximas cartas robadas en los descartes (en orden).
     pub fn force_draws(&mut self, cards: &[Card]) {
         self.forced_draws.extend_from_slice(cards);
+    }
+
+    /// (cartas en el mazo, cartas en la pila de descartes, rebarajes en esta mano): público.
+    pub fn deck_info(&self) -> (u8, u8, u8) {
+        (self.deck.len_mazo(), self.deck.len_descartes(), self.deck.rebarajes())
     }
 
     #[inline]
@@ -670,6 +690,7 @@ impl MusState {
         self.cobros.clear();
         self.decl_pares = None;
         self.decl_juego = None;
+        self.tiradas = [[0; 8]; 4];
         self.hist.clear();
         self.abrir_ronda_mus();
     }
@@ -709,6 +730,7 @@ impl MusState {
         for (i, &c) in hand.iter().enumerate() {
             if mask & (1 << i) != 0 {
                 self.deck.descartar(c);
+                self.tiradas[asiento as usize][rank_idx(c) as usize] += 1;
                 n += 1;
             } else {
                 nueva[k] = c;

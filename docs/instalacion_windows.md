@@ -53,11 +53,23 @@ cd ..
 ```powershell
 git clone https://github.com/mus-cunef/mus musarena_ref   # árbitro de reglas para los tests
 pip install -e musarena_ref
-pytest tests -q
+python -m pytest tests -q   # "python -m" evita que el antivirus bloquee pytest.exe
 python -c "import torch; print('GPU:', torch.cuda.is_available())"
 ```
 
 ## 3. Entrenar
+
+### Con doble clic (lo normal)
+
+En la carpeta del proyecto hay tres archivos:
+
+| Archivo | Qué hace |
+|---|---|
+| `entrenar_noche.bat` | Entrena 12 horas en `runs\largo`. Si ya hay un entrenamiento, **lo retoma** donde se quedó. Para pararlo: Ctrl+C una vez (termina la ronda, guarda y sale). |
+| `ver_grafica.bat` | Abre las gráficas del entrenamiento (`runs\largo\grafica.html`). Se puede usar mientras entrena; la página se recarga sola cada minuto. |
+| `analizar_estilo.bat` | Compara el estilo del mejor cerebro con el del rival de referencia y lo guarda en `runs\largo\estilo.txt`. |
+
+### Con comandos
 
 ```powershell
 # prueba corta (portátil): 10 iteraciones imitando al heurístico y luego PPO
@@ -87,12 +99,31 @@ Cada entrenamiento deja en su carpeta:
   `eval_alea` son el % de partidas ganadas contra el heurístico y el aleatorio.
 - `ultimo.pt`: el cerebro guardado (para reanudar).
 - `mejor.pt`: el cerebro con la mejor evaluación contra el heurístico.
+- `grafica.html`: las gráficas, regeneradas tras cada evaluación.
+- `historia\`: versiones antiguas del cerebro (una cada 100 iteraciones) contra las que juega (la liga).
 - `salida.txt` si lo lanzas redirigiendo la salida.
 
 **Importante en el PC potente:** en *Configuración → Sistema → Inicio/apagado y suspensión*, pon
 "Suspender: Nunca" mientras entrena. Si se suspende, basta con reanudar con `--resume`.
 
-## 4. Trabajar desde el portátil con el PC potente
+## 4. Actualizar a una versión nueva del proyecto
+
+Cuando recibas un `mus-ai.zip` nuevo (guárdalo en Descargas), en PowerShell:
+
+```powershell
+Expand-Archive -Force "$HOME\Downloads\mus-ai.zip" "$HOME\Downloads\mus-ai"
+cd "$HOME\Downloads\mus-ai\mus-ai"
+.\.venv\Scripts\Activate.ps1
+cd engine
+maturin develop --release        # solo hace falta si cambió el motor; no pasa nada por repetirlo
+cd ..
+python -m pytest tests -q
+```
+
+Si el archivo se descargó con otro nombre (por ejemplo `mus-ai (1).zip`), cámbialo en la primera
+línea. Tus entrenamientos (`runs\`) no se tocan.
+
+## 5. Trabajar desde el portátil con el PC potente
 
 Lo más sencillo:
 1. Sube el proyecto a un **repositorio privado de GitHub**. Programas en el portátil, haces

@@ -12,6 +12,8 @@
 //!
 //! ## Rivales
 //! Cada partida nueva elige rival del `pool` (p. ej. `[("self", 0.5), ("heuristico", 0.5)]`).
+//! `pasado` = los rivales los decide Python con otra red (una versión antigua: la "liga");
+//! esas filas llegan marcadas con `rival = 1` y no son experiencia del que aprende.
 //! `self` = los cuatro asientos son del que aprende (self-play). Con un bot, el que aprende
 //! juega con una pareja elegida al azar.
 //!
@@ -34,6 +36,7 @@ struct Slot {
     prev_vacas: [u8; 2],
     prev_manos: u32,
     learner_team: u8, // 255 = self-play
+    python_rival: bool, // los asientos rivales los decide Python con otra red ("pasado")
     active: bool,
     eval_bot_seed: u64,
 }
@@ -55,6 +58,7 @@ pub struct Batch {
     pub learner_team: Vec<i64>, // n: pareja del que aprendía en la partida acabada (-1 self-play)
     pub active: Vec<u8>,     // n
     pub teacher: Vec<i64>,   // n: acción RL del heurístico en este estado (-1 si desactivado)
+    pub rival: Vec<u8>,      // n: 1 = este turno es de un rival que decide Python (liga)
 }
 
 pub struct VecEnv {
@@ -79,7 +83,7 @@ impl VecEnv {
             return Err("pool de rivales vacío o con pesos no válidos".into());
         }
         for (name, _) in &pool {
-            if name != "self" {
+            if name != "self" && name != "pasado" {
                 make_bot(name, 0)?;
             }
         }
@@ -114,7 +118,7 @@ impl VecEnv {
 
     fn make_slot(s: MusState, opponent: &str, learner_team: u8, bot_seed: u64) -> Slot {
         let bots: [Option<Box<dyn Bot>>; 4] = std::array::from_fn(|seat| {
-            if opponent == "self" || seat as u8 % 2 == learner_team {
+            if opponent == "self" || opponent == "pasado" || seat as u8 % 2 == learner_team {
                 None
             } else {
                 Some(make_bot(opponent, mix(bot_seed, seat as u64)).unwrap())
@@ -128,6 +132,7 @@ impl VecEnv {
             bots,
             pending: [0.0; 4],
             learner_team: if opponent == "self" { 255 } else { learner_team },
+            python_rival: opponent == "pasado",
             active: true,
             eval_bot_seed: bot_seed,
         }
@@ -148,9 +153,11 @@ impl VecEnv {
             return Err("seeds y teams deben tener la misma longitud".into());
         }
         if opponent == "self" {
-            return Err("la evaluación necesita un bot rival".into());
+            return Err("la evaluación necesita un rival (un bot o \"pasado\")".into());
         }
-        make_bot(opponent, 0)?;
+        if opponent != "pasado" {
+            make_bot(opponent, 0)?;
+        }
         self.eval_mode = true;
         self.results = vec![(-1, -1); seeds.len()];
         self.slots = seeds
@@ -240,6 +247,7 @@ impl VecEnv {
             b.reward_prev.push(0.0);
             b.active.push(0);
             b.teacher.push(-1);
+            b.rival.push(0);
             return;
         }
         let seat = slot.s.turno.unwrap();
@@ -256,6 +264,7 @@ impl VecEnv {
         b.seat.push(seat as i64);
         b.reward_prev.push(std::mem::take(&mut slot.pending[seat as usize]));
         b.active.push(1);
+        b.rival.push((slot.python_rival && seat % 2 != slot.learner_team) as u8);
         b.teacher.push(match self.teacher.as_mut() {
             Some(t) => nearest_rl(&slot.s, t.act(&slot.s)) as i64,
             None => -1,
@@ -279,6 +288,7 @@ impl VecEnv {
             learner_team: vec![-1; n],
             active: Vec::with_capacity(n),
             teacher: Vec::with_capacity(n),
+            rival: Vec::with_capacity(n),
         }
     }
 
@@ -396,6 +406,26 @@ mod tests {
             b = env.step(&acts).unwrap();
             team = (0..16).map(|i| env.slots[i].learner_team).collect();
         }
+    }
+
+    /// Con rival "pasado", las filas del rival llegan marcadas y son siempre de la otra pareja.
+    #[test]
+    fn liga_marca_las_filas_del_rival() {
+        let cfg = Config::default();
+        let mut env = VecEnv::new(16, cfg, vec![("pasado".into(), 1.0)], 9).unwrap();
+        let mut rng = Rng::new(3);
+        let mut b = env.reset();
+        let (mut propias, mut rivales) = (0, 0);
+        for _ in 0..2000 {
+            for i in 0..16 {
+                let team = env.slots[i].learner_team;
+                assert_eq!(b.rival[i] == 1, b.seat[i] as u8 % 2 != team);
+                if b.rival[i] == 1 { rivales += 1 } else { propias += 1 }
+            }
+            let acts: Vec<i64> = (0..16).map(|i| pick_legal(&b.mask[i * RL_NUM_ACTIONS..(i + 1) * RL_NUM_ACTIONS], &mut rng)).collect();
+            b = env.step(&acts).unwrap();
+        }
+        assert!(propias > 5000 && rivales > 5000);
     }
 
     #[test]

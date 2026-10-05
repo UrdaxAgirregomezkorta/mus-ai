@@ -1,0 +1,241 @@
+Partidas: 600 (la red gana el 55.7 %) · decisiones de la red: 72,058 · misma jugada exacta que el heurístico: 81.7 %
+
+mus o corte  (8,870 veces)
+    acción             red   heurístico
+    mus              53.2%        52.6%
+    corta            46.8%        47.4%
+
+señas  (18,802 veces)
+    acción             red   heurístico
+    seña             77.8%        77.9%
+    sin seña         22.2%        22.1%
+
+descarte  (2,044 veces)
+    acción             red   heurístico
+    descarta 3       62.9%        42.6%  <--
+    descarta 2       21.7%        37.0%  <--
+    descarta 1       10.0%        11.6%
+    descarta 4        5.5%         8.8%
+
+grande: abre · mano débil  (3,057 veces)
+    acción             red   heurístico
+    paso             78.0%        78.5%
+    envida           21.9%        21.1%
+
+grande: abre · mano media  (2,907 veces)
+    acción             red   heurístico
+    paso             76.8%        76.7%
+    envida           22.7%        23.0%
+    órdago            0.5%         0.3%
+
+grande: abre · mano fuerte  (2,602 veces)
+    acción             red   heurístico
+    envida           69.0%        80.9%
+    paso             24.8%        12.3%
+    órdago            6.2%         6.7%
+
+grande: ante envite · mano débil  (2,701 veces)
+    acción             red   heurístico
+    no quiero        86.4%        80.7%
+    quiero           10.3%        17.8%
+    sube              3.2%         1.4%
+
+grande: ante envite · mano media  (2,388 veces)
+    acción             red   heurístico
+    no quiero        70.4%        52.5%  <--
+    quiero           23.5%        40.3%  <--
+    sube              6.0%         7.2%
+
+grande: ante envite · mano fuerte  (1,459 veces)
+    acción             red   heurístico
+    quiero           46.7%        56.8%
+    sube             36.9%        40.3%
+    no quiero        12.6%         0.0%
+    órdago            3.8%         2.9%
+
+grande: ante órdago · mano débil  (228 veces)
+    acción             red   heurístico
+    no quiero        97.8%        88.6%
+    quiero            2.2%        11.4%
+
+grande: ante órdago · mano media  (155 veces)
+    acción             red   heurístico
+    no quiero        95.5%        87.7%
+    quiero            4.5%        12.3%
+
+grande: ante órdago · mano fuerte  (81 veces)
+    acción             red   heurístico
+    quiero           33.3%        67.9%  <--
+    no quiero        66.7%        32.1%  <--
+
+chica: abre · mano débil  (3,650 veces)
+    acción             red   heurístico
+    paso             75.2%        79.7%
+    envida           24.4%        20.3%
+
+chica: abre · mano media  (3,292 veces)
+    acción             red   heurístico
+    paso             76.0%        82.8%
+    envida           23.6%        17.2%
+
+chica: abre · mano fuerte  (2,300 veces)
+    acción             red   heurístico
+    envida           69.0%        75.1%
+    paso             25.3%        18.4%
+    órdago            5.7%         6.5%
+
+chica: ante envite · mano débil  (2,565 veces)
+    acción             red   heurístico
+    no quiero        86.3%        75.5%
+    quiero            9.6%        24.1%
+    sube              3.9%         0.4%
+
+chica: ante envite · mano media  (1,839 veces)
+    acción             red   heurístico
+    no quiero        79.2%        56.5%  <--
+    quiero           16.8%        38.4%  <--
+    sube              3.9%         5.1%
+
+chica: ante envite · mano fuerte  (901 veces)
+    acción             red   heurístico
+    quiero           43.3%        66.3%  <--
+    sube             30.3%        29.7%
+    no quiero        21.9%         0.0%  <--
+    órdago            4.6%         4.0%
+
+chica: ante órdago · mano débil  (142 veces)
+    acción             red   heurístico
+    no quiero       100.0%        93.7%
+    quiero            0.0%         6.3%
+
+chica: ante órdago · mano media  (96 veces)
+    acción             red   heurístico
+    no quiero        97.9%        90.6%
+    quiero            2.1%         9.4%
+
+chica: ante órdago · mano fuerte  (41 veces)
+    acción             red   heurístico
+    no quiero        85.4%        46.3%  <--
+    quiero           14.6%        53.7%  <--
+
+pares: abre · mano débil  (1,149 veces)
+    acción             red   heurístico
+    paso             75.5%        79.5%
+    envida           24.2%        19.6%
+    órdago            0.3%         0.9%
+
+pares: abre · mano media  (1,352 veces)
+    acción             red   heurístico
+    paso             71.4%        81.5%
+    envida           28.2%        17.6%
+    órdago            0.4%         0.9%
+
+pares: abre · mano fuerte  (1,955 veces)
+    acción             red   heurístico
+    envida           86.3%        86.0%
+    paso              7.9%         9.1%
+    órdago            5.8%         5.0%
+
+pares: ante envite · mano débil  (920 veces)
+    acción             red   heurístico
+    no quiero        94.1%        85.5%
+    quiero            4.3%        11.2%
+    sube              1.3%         2.9%
+
+pares: ante envite · mano media  (993 veces)
+    acción             red   heurístico
+    no quiero        78.1%        51.0%  <--
+    quiero           20.3%        46.4%  <--
+    sube              1.3%         2.6%
+
+pares: ante envite · mano fuerte  (988 veces)
+    acción             red   heurístico
+    quiero           47.2%        62.4%  <--
+    sube             32.9%        36.1%
+    no quiero        15.6%         0.0%  <--
+    órdago            4.4%         1.4%
+
+pares: ante órdago · mano débil  (75 veces)
+    acción             red   heurístico
+    no quiero       100.0%        94.7%
+    quiero            0.0%         5.3%
+
+pares: ante órdago · mano media  (70 veces)
+    acción             red   heurístico
+    no quiero       100.0%        85.7%
+    quiero            0.0%        14.3%
+
+pares: ante órdago · mano fuerte  (55 veces)
+    acción             red   heurístico
+    no quiero        76.4%        34.5%  <--
+    quiero           23.6%        65.5%  <--
+
+juego: abre · mano débil  (546 veces)
+    acción             red   heurístico
+    paso             69.0%        91.9%  <--
+    envida           31.0%         8.1%  <--
+
+juego: abre · mano media  (518 veces)
+    acción             red   heurístico
+    paso             66.0%        91.1%  <--
+    envida           33.8%         8.9%  <--
+
+juego: abre · mano fuerte  (655 veces)
+    acción             red   heurístico
+    envida           72.7%        82.9%
+    paso             18.8%        11.8%
+    órdago            8.5%         5.3%
+
+juego: ante envite · mano débil  (225 veces)
+    acción             red   heurístico
+    no quiero        93.3%        96.4%
+    quiero            6.2%         3.6%
+
+juego: ante envite · mano media  (190 veces)
+    acción             red   heurístico
+    no quiero        78.4%        28.4%  <--
+    quiero           21.6%        71.6%  <--
+
+juego: ante envite · mano fuerte  (181 veces)
+    acción             red   heurístico
+    quiero           64.6%        97.8%  <--
+    sube             17.1%         2.2%
+    no quiero        14.9%         0.0%
+    órdago            3.3%         0.0%
+
+punto: abre · mano débil  (339 veces)
+    acción             red   heurístico
+    paso             77.0%        86.4%
+    envida           23.0%        13.6%
+
+punto: abre · mano media  (488 veces)
+    acción             red   heurístico
+    paso             71.3%        82.0%
+    envida           28.7%        17.8%
+
+punto: abre · mano fuerte  (379 veces)
+    acción             red   heurístico
+    envida           66.5%        86.5%  <--
+    paso             29.3%         6.3%  <--
+    órdago            4.2%         7.1%
+
+punto: ante envite · mano débil  (293 veces)
+    acción             red   heurístico
+    no quiero        86.7%        72.7%
+    quiero           11.9%        24.2%
+    sube              1.4%         3.1%
+
+punto: ante envite · mano media  (297 veces)
+    acción             red   heurístico
+    no quiero        67.7%        40.4%  <--
+    quiero           29.3%        54.9%  <--
+    sube              2.7%         4.7%
+
+punto: ante envite · mano fuerte  (187 veces)
+    acción             red   heurístico
+    quiero           45.5%        62.0%  <--
+    sube             28.3%        35.3%
+    no quiero        21.4%         0.0%  <--
+    órdago            4.8%         2.7%
+
+<-- = la red y el heurístico se diferencian en 15 puntos o más.

@@ -155,3 +155,15 @@ aleatorios para aprender los finales y el órdago.
   - actualización PPO **vectorizada**: todo el lote en el dispositivo y minilotes por índices.
 - Verificado: la imitación con 2 actores sigue la misma curva (65 % → 91 % de acierto en 8 it.).
 - Pendiente de medir en la 3060: decisiones/s y segundos por iteración.
+
+## 10. Antes del entrenamiento largo (05/10/2026)
+- **Observación ampliada** (al final del vector, 234 → 245): qué cartas ha tirado el propio
+  jugador en la mano y estado público de la baraja (mazo, pila de descartes, rebaraje). Los
+  modelos anteriores siguen funcionando con los primeros 234 valores (`NetConfig.obs_dim`).
+- **Liga**: rival `pasado` en el VecEnv (los asientos rivales los decide Python con una versión
+  antigua; sus decisiones no son experiencia). Versión nueva cada 100 iteraciones en
+  `<out>/historia/`; cada iteración se elige una (50 % entre las 3 últimas, 50 % cualquiera).
+  Pool por defecto: self 0,4 · pasado 0,3 · heurístico 0,2 · aleatorio 0,1. Motivo: evitar
+  especializarse en las manías del heurístico y los ciclos de olvido del self-play.
+- **Seguimiento**: `grafica.html` tras cada evaluación; `estilo.py` compara decisiones con el
+  heurístico en los mismos estados, por situación y fuerza de mano.

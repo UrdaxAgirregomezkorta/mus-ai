@@ -28,6 +28,11 @@ chivato/entrenador y por último compañero de una persona.
 | Red neuronal (`musai/agent/net.py`, 0,31 M parámetros) | ✅ |
 | Entrenador: imitación + PPO con imán (`musai/train/ppo.py`) | ✅ checkpoints, reanudación, `mejor.pt` |
 | Partidas repartidas en procesos actores + aprendizaje en GPU (`musai/train/rollout.py`) | ✅ |
+| Liga: juega contra versiones antiguas de sí misma (`--pool ...pasado...`) | ✅ una versión cada 100 iteraciones en `historia/` |
+| Gráficas automáticas (`musai/train/grafica.py` → `grafica.html`) | ✅ |
+| Análisis de estilo frente al heurístico (`musai/train/estilo.py`) | ✅ |
+| Ve sus propias cartas tiradas y el estado del mazo | ✅ observación de 245 valores (los modelos de 234 siguen funcionando) |
+| Lanzadores de Windows con doble clic (`entrenar_noche.bat`, `ver_grafica.bat`, `analizar_estilo.bat`) | ✅ |
 | Primer entrenamiento de prueba (2 núcleos, 75 min) | ✅ **54,9 % ± 1,2 contra el heurístico** (`modelos/prueba2_it90.pt`) |
 
 ### Resultados de referencia (evaluación duplicada, con señas, p_pillar = 0,2)
@@ -100,6 +105,9 @@ python musai/tables/mus_tables.py --samples 20000         # regenera las tablas
 python -m musai.train.ppo --out runs/a --bc-iters 30 --hours 2
 # seguir donde se quedó
 python -m musai.train.ppo --out runs/a --resume runs/a/ultimo.pt --hours 8
+# gráficas y estilo
+python -m musai.train.grafica runs/a          # -> runs/a/grafica.html
+python -m musai.train.estilo runs/a/mejor.pt   # -> runs/a/estilo.txt
 # medir un checkpoint (duplicado, 1000 parejas = 2000 partidas)
 python -m musai.train.evaluate runs/a/ultimo.pt --rival heuristico --parejas 1000
 ```
@@ -107,7 +115,8 @@ python -m musai.train.evaluate runs/a/ultimo.pt --rival heuristico --parejas 100
 Opciones útiles: `--actores` (procesos que juegan en paralelo; por defecto, con GPU, núcleos − 1
 hasta 8, y sin GPU todo en el proceso principal), `--envs` (partidas en paralelo por actor),
 `--batch` (decisiones por actualización), `--threads` (hilos de CPU),
-`--pool "self:0.5,heuristico:0.35,aleatorio:0.15"` (rivales), `--kl-coef` y `--magnet-every`
+`--pool "self:0.4,pasado:0.3,heuristico:0.2,aleatorio:0.1"` (rivales; `pasado` = liga),
+`--snapshot-every` (cada cuántas iteraciones entra una versión en la liga), `--kl-coef` y `--magnet-every`
 (regularización hacia el imán), `--eval-every`/`--eval-pairs`. `log.csv` guarda una fila por
 iteración con las evaluaciones.
 
@@ -132,7 +141,7 @@ s.force_deal(hands); s.force_draws(cards)   # inyectar azar (tests, posiciones p
 me.bench_random(10000, seed=0)              # (manos, decisiones, segundos)
 
 o = s.observation(seat)   # lo que ve ese asiento, nada más
-o["flat"]        # me.OBS_DIM (234) floats en [0, 1]; bloques en me.OBS_LAYOUT
+o["flat"]        # me.OBS_DIM (245) floats en [0, 1]; bloques en me.OBS_LAYOUT
 o["tokens"]      # me.MAX_TOKENS (64) × me.TOKEN_DIM (35): historial que ha visto en la mano
 o["n_tokens"]    # tokens reales (el resto es relleno)
 o["hand_class"]  # 0..329, para una capa de embedding
@@ -173,6 +182,8 @@ Todo va desde el punto de vista del jugador, con asientos relativos
 | resultados_lances | 45 | cómo se cerró cada lance: en paso, querido, no querido, sin apuesta |
 | apuesta_vigente | 9 | tantos, deje, quién apuesta, órdago, quién falta por hablar |
 | senas | 44 | señas vistas en la ronda actual: 4 asientos × 11 señas |
+| mis_descartes | 8 | qué cartas (por rango) he tirado yo en esta mano |
+| mazo | 3 | cartas en el mazo, en la pila de descartes y si ya se rebarajó |
 
 Nunca entra: cartas de los otros tres, el mazo, el generador aleatorio, **qué** cartas
 se descartó cada uno, ni las señas rivales que no ha pillado. Lo garantiza
