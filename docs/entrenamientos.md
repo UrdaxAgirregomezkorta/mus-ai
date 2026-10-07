@@ -86,3 +86,25 @@ decisiones; coincide con el heurístico en el 81,7 % de las jugadas):
   solo quiere el 33 % (heurístico 68 %).
 - **Se descarta de 3 cartas** más a menudo (63 % frente a 43 %).
 - Al abrir el lance juega casi igual que el heurístico (de quien aprendió por imitación).
+
+## Prueba 4 · primer entrenamiento "largo" en el PC (05/10/2026)
+
+Observación de 245 valores, liga activa, pool self 0,4 · pasado 0,3 · heurístico 0,2 · aleatorio 0,1.
+El PC se suspendió a la hora de empezar: entrenó **~1 hora real, 998 iteraciones, 33 M decisiones,
+223.000 partidas** (la última línea marca "aprender 70304 s" por la suspensión).
+
+**Evaluación de `mejor.pt`**: **64,8 % ± 1,8 contra el heurístico** (2.000 partidas duplicadas).
+
+**Estilo** (`estilo.py`, 1.000 partidas, 120.000 decisiones; coincide con el heurístico en el 77 %):
+- **Farolea mucho más**: al abrir el lance con mano débil o media envida el 36-51 % de las veces
+  (heurístico ~20 %); en juego, el 69 % (heurístico 9 %).
+- **Respeta mucho los envites del rival**: con mano media no quiere el 79-83 % (heurístico 54-59 %),
+  e incluso con mano fuerte no quiere el ~30 % (heurístico 0 %).
+- **Casi nunca quiere un órdago**: con mano fuerte solo el ~20 % (heurístico ~70 %).
+- Corta el mus algo más (52 % frente a 47 %) y casi nunca se descarta de 1 carta.
+
+**Interpretación**: parte de esto es explotar al heurístico, que casi no farolea (envida solo con
+manos buenas y echa órdagos solo con manos enormes): respetar sus apuestas y farolear contra él es
+lo correcto contra *ese* rival. Contra jugadores que faroleen más, retirarse tanto sería explotable.
+Para corregirlo: más peso a self-play y liga y menos al heurístico, entrenamientos más largos y,
+más adelante, la prueba de fuego (un explotador entrenado contra la red).

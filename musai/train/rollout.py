@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import gc
 import multiprocessing as mp
 import signal
 from dataclasses import dataclass
@@ -75,12 +76,20 @@ def to_arrays(trs: list[Tr], adv: np.ndarray, ret: np.ndarray) -> dict:
 
 
 def concat(parts: list[dict]) -> dict:
+    """Une los lotes de los actores. Los tokens se copian directamente en un array reservado
+    una vez (sin copias intermedias rellenadas): es el array más grande del lote."""
     L = max(p["tokens"].shape[1] for p in parts)
+    N = sum(p["tokens"].shape[0] for p in parts)
     out = {}
     for f in FIELDS:
         if f == "tokens":
-            out[f] = np.concatenate(
-                [np.pad(p[f], ((0, 0), (0, L - p[f].shape[1]), (0, 0))) for p in parts])
+            tok = np.zeros((N, L, parts[0]["tokens"].shape[2]), np.float16)
+            o = 0
+            for p in parts:
+                n, l = p[f].shape[:2]
+                tok[o:o + n, :l] = p[f]
+                o += n
+            out[f] = tok
         else:
             out[f] = np.concatenate([p[f] for p in parts])
     return out
@@ -166,7 +175,15 @@ def _actor_main(rank: int, kw: dict, net_cfg: dict, cmd_q, res_q):
         if rival_state is not None:
             rival_net.load_state_dict(rival_state)
             rn = rival_net
-        res_q.put((rank,) + col.collect(net, target, bc, bc_mix, teacher_seed, rn))
+        try:
+            res_q.put((rank,) + col.collect(net, target, bc, bc_mix, teacher_seed, rn))
+        except MemoryError:
+            # sin memoria: se avisa al proceso principal (que esperaría para siempre) y se
+            # empiezan partidas nuevas
+            col.chains = [[[] for _ in range(4)] for _ in range(col.n)]
+            col.b = batch_from_rust(col.env.reset(), col.n)
+            gc.collect()
+            res_q.put((rank, None, 0, 0))
 
 
 class ActorPool:
@@ -191,12 +208,18 @@ class ActorPool:
         per = -(-target // len(self.procs))
         for r, q in enumerate(self.cmd_qs):
             q.put((state, rival_state, per, bc, bc_mix, teacher_seed * 1000 + r))
-        parts, steps, games = [], 0, 0
+        parts, steps, games, fallos = [], 0, 0, 0
         for _ in self.procs:
             _, arr, s, g = self.res_q.get()
+            if arr is None:
+                fallos += 1
+                continue
             parts.append(arr)
             steps += s
             games += g
+        if fallos:
+            del parts
+            raise MemoryError(f"{fallos} actor(es) sin memoria")
         return concat(parts), steps, games
 
     def close(self):

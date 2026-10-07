@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import sys
 import copy
+import gc
 import csv
 import json
 import os
@@ -213,82 +214,102 @@ def main():
         print("Ctrl+C: termino esta iteración, guardo y salgo (otro Ctrl+C para salir ya)", flush=True)
 
     signal.signal(signal.SIGINT, _sigint)
+    sin_memoria = 0
     try:
         while True:
-            bc = it < args.bc_iters
-            # ---------------- recoger experiencia hasta tener `batch` decisiones de partidas acabadas
-            t_col = time.time()
-            rival_state, rival_nombre = elegir_rival()
-            if actors:
-                arr, steps_col, g = actors.collect(net, args.batch, bc, args.bc_mix, args.seed + it,
-                                                   rival_state)
-            else:
-                rn = None
-                if rival_state is not None:
-                    rival_net_local.load_state_dict(rival_state)
-                    rn = rival_net_local
-                arr, steps_col, g = collector.collect(net, args.batch, bc, args.bc_mix, args.seed + it, rn)
-            games += g
-            decisions += steps_col
-            t_jugar = time.time() - t_col
-            dps = steps_col / t_jugar
-            t_upd = time.time()
+            try:
+                bc = it < args.bc_iters
+                # ---------------- recoger experiencia hasta tener `batch` decisiones de partidas acabadas
+                t_col = time.time()
+                rival_state, rival_nombre = elegir_rival()
+                if actors:
+                    arr, steps_col, g = actors.collect(net, args.batch, bc, args.bc_mix, args.seed + it,
+                                                       rival_state)
+                else:
+                    rn = None
+                    if rival_state is not None:
+                        rival_net_local.load_state_dict(rival_state)
+                        rn = rival_net_local
+                    arr, steps_col, g = collector.collect(net, args.batch, bc, args.bc_mix, args.seed + it, rn)
+                games += g
+                decisions += steps_col
+                t_jugar = time.time() - t_col
+                dps = steps_col / t_jugar
+                t_upd = time.time()
 
-            # ---------------- actualización PPO
-            net.train()
-            D = to_device(arr, device)
-            # normalizar las ventajas sobre todo el lote (no por minilote: uno de 1 elemento daría NaN)
-            D["adv"] = (D["adv"] - D["adv"].mean()) / (D["adv"].std() + 1e-8)
-            N = D["action"].shape[0]
-            n_mb = max(1, round(N / args.minibatch))
-            skipped = 0
-            sums = {"pi": 0.0, "v": 0.0, "ent": 0.0, "klm": 0.0, "kla": 0.0, "acc": 0.0, "n": 0}
-            for _ in range(args.epochs):
-                perm = torch.randperm(N, device=device)
-                for idx in perm.tensor_split(n_mb):  # minilotes de tamaño casi igual
-                    ntok = D["ntok"][idx]
-                    L = max(int(ntok.max()), 1)
-                    mb = {k: D[k][idx] for k in ("obs", "hand", "oracle", "mask", "action", "teacher",
-                                                 "logp", "adv", "ret")}
-                    mb["tokens"] = D["tokens"][idx, :L].float()
-                    mb["ntok"] = ntok
-                    logits, value = net(mb["obs"], mb["tokens"], mb["ntok"], mb["hand"], mb["mask"], mb["oracle"])
-                    logp_all = F.log_softmax(logits, dim=1)
-                    logp = logp_all.gather(1, mb["action"].unsqueeze(1)).squeeze(1)
-                    p_all = logp_all.exp()
-                    ent = -(p_all * logp_all.masked_fill(~mb["mask"], 0.0)).sum(1).mean()
-                    if bc:
-                        loss_pi = F.nll_loss(logp_all, mb["teacher"], ignore_index=-1)  # imitar al maestro
-                        ok = mb["teacher"] >= 0
-                        sums["acc"] += (logits.argmax(1)[ok] == mb["teacher"][ok]).float().mean().item()
-                    else:
-                        ratio = (logp - mb["logp"]).exp()
-                        adv = mb["adv"]
-                        loss_pi = -torch.min(ratio * adv, ratio.clamp(1 - args.clip, 1 + args.clip) * adv).mean()
-                    loss_v = F.mse_loss(value, mb["ret"])
-                    with torch.no_grad():
-                        mlogits, _ = magnet(mb["obs"], mb["tokens"], mb["ntok"], mb["hand"], mb["mask"])
-                        mlogp = F.log_softmax(mlogits, dim=1)
-                    kl_m = (p_all * (logp_all - mlogp).masked_fill(~mb["mask"], 0.0)).sum(1).mean()
-                    if bc:
-                        loss = loss_pi + args.vf_coef * loss_v
-                    else:
-                        loss = loss_pi + args.vf_coef * loss_v - args.ent_coef * ent + args.kl_coef * kl_m
-                    if not torch.isfinite(loss):
-                        skipped += 1  # nunca aplicar un paso con NaN/inf
-                        continue
-                    opt.zero_grad(set_to_none=True)
-                    loss.backward()
-                    torch.nn.utils.clip_grad_norm_(net.parameters(), args.max_grad_norm)
-                    opt.step()
-                    with torch.no_grad():
-                        kla = (mb["logp"] - logp).mean().item()
-                    sums["pi"] += loss_pi.item(); sums["v"] += loss_v.item(); sums["ent"] += ent.item()
-                    sums["klm"] += kl_m.item(); sums["kla"] += kla; sums["n"] += 1
-            del D
-            if device == "cuda":
-                torch.cuda.synchronize()
-            t_aprender = time.time() - t_upd
+                # ---------------- actualización PPO
+                net.train()
+                D = to_device(arr, device)
+                # normalizar las ventajas sobre todo el lote (no por minilote: uno de 1 elemento daría NaN)
+                D["adv"] = (D["adv"] - D["adv"].mean()) / (D["adv"].std() + 1e-8)
+                N = D["action"].shape[0]
+                n_mb = max(1, round(N / args.minibatch))
+                skipped = 0
+                sums = {"pi": 0.0, "v": 0.0, "ent": 0.0, "klm": 0.0, "kla": 0.0, "acc": 0.0, "n": 0}
+                for _ in range(args.epochs):
+                    perm = torch.randperm(N, device=device)
+                    for idx in perm.tensor_split(n_mb):  # minilotes de tamaño casi igual
+                        ntok = D["ntok"][idx]
+                        L = max(int(ntok.max()), 1)
+                        mb = {k: D[k][idx] for k in ("obs", "hand", "oracle", "mask", "action", "teacher",
+                                                     "logp", "adv", "ret")}
+                        mb["tokens"] = D["tokens"][idx, :L].float()
+                        mb["ntok"] = ntok
+                        logits, value = net(mb["obs"], mb["tokens"], mb["ntok"], mb["hand"], mb["mask"], mb["oracle"])
+                        logp_all = F.log_softmax(logits, dim=1)
+                        logp = logp_all.gather(1, mb["action"].unsqueeze(1)).squeeze(1)
+                        p_all = logp_all.exp()
+                        ent = -(p_all * logp_all.masked_fill(~mb["mask"], 0.0)).sum(1).mean()
+                        if bc:
+                            loss_pi = F.nll_loss(logp_all, mb["teacher"], ignore_index=-1)  # imitar al maestro
+                            ok = mb["teacher"] >= 0
+                            sums["acc"] += (logits.argmax(1)[ok] == mb["teacher"][ok]).float().mean().item()
+                        else:
+                            ratio = (logp - mb["logp"]).exp()
+                            adv = mb["adv"]
+                            loss_pi = -torch.min(ratio * adv, ratio.clamp(1 - args.clip, 1 + args.clip) * adv).mean()
+                        loss_v = F.mse_loss(value, mb["ret"])
+                        with torch.no_grad():
+                            mlogits, _ = magnet(mb["obs"], mb["tokens"], mb["ntok"], mb["hand"], mb["mask"])
+                            mlogp = F.log_softmax(mlogits, dim=1)
+                        kl_m = (p_all * (logp_all - mlogp).masked_fill(~mb["mask"], 0.0)).sum(1).mean()
+                        if bc:
+                            loss = loss_pi + args.vf_coef * loss_v
+                        else:
+                            loss = loss_pi + args.vf_coef * loss_v - args.ent_coef * ent + args.kl_coef * kl_m
+                        if not torch.isfinite(loss):
+                            skipped += 1  # nunca aplicar un paso con NaN/inf
+                            continue
+                        opt.zero_grad(set_to_none=True)
+                        loss.backward()
+                        torch.nn.utils.clip_grad_norm_(net.parameters(), args.max_grad_norm)
+                        opt.step()
+                        with torch.no_grad():
+                            kla = (mb["logp"] - logp).mean().item()
+                        sums["pi"] += loss_pi.item(); sums["v"] += loss_v.item(); sums["ent"] += ent.item()
+                        sums["klm"] += kl_m.item(); sums["kla"] += kla; sums["n"] += 1
+                del D
+                if device == "cuda":
+                    torch.cuda.synchronize()
+                t_aprender = time.time() - t_upd
+            except (MemoryError, torch.cuda.OutOfMemoryError) as e:
+                # Falta de memoria (RAM o tarjeta): no tirar horas de entrenamiento. Se libera
+                # lo posible, se espera un poco y se repite la iteración; si pasa muchas veces
+                # seguidas, se guarda y se sale.
+                arr = D = None
+                gc.collect()
+                if device == "cuda":
+                    torch.cuda.empty_cache()
+                sin_memoria += 1
+                print(f"aviso: sin memoria en la iteración {it + 1} ({e}); intento {sin_memoria} de 5", flush=True)
+                if sin_memoria >= 5 or stop["flag"]:
+                    save()
+                    print("demasiados fallos de memoria seguidos: guardado en ultimo.pt. Cierra programas "
+                          "(navegador...) y reanuda con --resume, o baja --batch.", flush=True)
+                    break
+                time.sleep(30)
+                continue
+            sin_memoria = 0
             it += 1
             k = max(sums["n"], 1)
             if skipped:

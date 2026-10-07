@@ -20,6 +20,8 @@ def test_liga_guarda_versiones_y_juega_contra_ellas(tmp_path):
     assert versiones == ["it_000001.pt", "it_000002.pt", "it_000004.pt"], versiones
     assert "liga it_" in r.stdout
     assert (out / "grafica.html").exists()
+    from musai.train.evaluate import load_net
+    assert load_net(str(out / "historia" / "it_000004.pt")).obs_dim == load_net(str(out / "ultimo.pt")).obs_dim
 
 
 def test_liga_con_actores(tmp_path):

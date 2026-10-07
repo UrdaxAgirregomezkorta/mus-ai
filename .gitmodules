@@ -1,0 +1,3 @@
+[submodule "musarena_ref"]
+	path = musarena_ref
+	url = https://github.com/mus-cunef/mus

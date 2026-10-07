@@ -64,9 +64,21 @@ def evaluate(net: MusNet, rival: str = "heuristico", n_parejas: int = 200, seed:
 
 
 def load_net(path: str, device="cpu") -> MusNet:
+    """Carga un cerebro: un checkpoint completo (ultimo.pt, mejor.pt, modelos/...) o una versión
+    de la liga (historia/it_XXXXXX.pt, que solo guarda los pesos)."""
     ck = torch.load(path, map_location=device, weights_only=False)
-    net = MusNet(NetConfig.from_dict(ck["net_cfg"])).to(device)
-    net.load_state_dict(ck["model"])
+    if "model" in ck:
+        net = MusNet(NetConfig.from_dict(ck["net_cfg"])).to(device)
+        net.load_state_dict(ck["model"])
+        return net
+    # Solo pesos: la configuración se deduce de su forma
+    hand_emb = ck["hand_emb.weight"].shape[1]
+    d_tok = ck["tok_in.weight"].shape[0]
+    hidden, trunk_in = ck["trunk.0.weight"].shape
+    cfg = NetConfig(hand_emb=hand_emb, d_tok=d_tok, hidden=hidden,
+                    value_hidden=ck["v.0.weight"].shape[0], obs_dim=trunk_in - hand_emb - d_tok)
+    net = MusNet(cfg).to(device)
+    net.load_state_dict(ck)
     return net
 
 
